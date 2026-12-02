@@ -964,6 +964,13 @@ a.av-titulo:hover{text-decoration:underline}
   .dv-grp-barra{height:4px;border-radius:2px;background:var(--border);margin-top:5px;overflow:hidden}
   .dv-grp-barra > span{display:block;height:100%;background:var(--accent)}
   .dv-grp-nota{font-size:11px;color:var(--muted);font-weight:500;margin-top:10px}
+  .dv-np-wrap{overflow-x:auto}
+  .dv-np td{padding:7px 0 7px 10px;text-align:right;white-space:nowrap}
+  .dv-np td:first-child{padding-left:0;text-align:left}
+  .dv-np .dv-np-zero{color:var(--muted2);font-weight:500}
+  .dv-np .dv-np-tot{font-weight:800}
+  .dv-np tr.dv-np-rodape td{border-top:2px solid var(--border);font-weight:800}
+  .dv-np tr.dv-np-esp td:first-child{color:var(--muted)}
   @media (max-width:760px){ .dv-grid2{grid-template-columns:1fr} }
 /* ── LOGIN ── */
 .res-scope #login-screen{position:fixed;inset:0;background:var(--bg);z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px}
@@ -1484,6 +1491,11 @@ body.travado > *:not(#login-screen){display:none !important}
   <div class="dv-title" id="dv-title-nichos">Por nicho</div>
   <div class="dv-chart-card">
     <div id="dv-nichos"><div class="dv-vazio">Carregando nichos...</div></div>
+  </div>
+
+  <div class="dv-title" id="dv-title-nichoplat">Nicho × plataforma</div>
+  <div class="dv-chart-card">
+    <div class="dv-np-wrap" id="dv-nichoplat"><div class="dv-vazio">Carregando nichos...</div></div>
   </div>
 
   <div class="dv-title" id="dv-title-grupos">Por grupo</div>
@@ -5024,6 +5036,7 @@ function dvRender(aviso){
   dvGraficoEixo(eixo, porEixo, hora, nichoCarregando);
   dvGraficoPizza(totais);
   dvTabelaNichos(regs);
+  dvTabelaNichoPlat(regs);
   dvTabelaLojas(regs);
   dvTabelaGrupos(regs);
 }
@@ -5140,6 +5153,71 @@ function dvTabelaNichos(regs){
           (varios ? ' (' + varios + ' foram a vários, quase sempre cupons)' : '') +
           ', então a soma pode passar de ' + total + '. "Só gerais" = não foi a nenhum grupo de nicho.' +
           (semReg ? ' "Sem registro de grupo" = envio sem lista de grupos gravada.' : '') + '</div>';
+  el.innerHTML = html;
+}
+
+// Cruzamento nicho x plataforma: cada linha e um nicho (mesma contagem de
+// alcance da tabela "Por nicho": item que foi a dois nichos conta nos dois),
+// cada coluna uma plataforma. Rodape = itens do periodo por plataforma (sem
+// repetir), que e o mesmo numero dos cartoes quando agrupado por plataforma.
+function dvTabelaNichoPlat(regs){
+  var el = document.getElementById('dv-nichoplat');
+  if (!el) return;
+  document.getElementById('dv-title-nichoplat').textContent = 'Nicho × plataforma — ' + dvRotPeriodo();
+  if (!DV_NICHO) { el.innerHTML = '<div class="dv-vazio">Carregando nichos...</div>'; return; }
+  if (DV_NICHO.erro && !DV_NICHO.ordem.length) {
+    el.innerHTML = '<div class="dv-vazio">Não foi possível ler as trilhas: ' + esc(DV_NICHO.erro) + '</div>'; return;
+  }
+  if (!regs.length) { el.innerHTML = '<div class="dv-vazio">Nada registrado no período para o filtro atual.</div>'; return; }
+  var plats = DV_PLATS.map(function(p){ return p.nome; });
+  var cel = {}, rod = {}, usadas = {};
+  function soma(linha, plat){
+    var l = cel[linha] || (cel[linha] = {});
+    l[plat] = (l[plat] || 0) + 1;
+  }
+  regs.forEach(function(r){
+    var p = dvPlataforma(r);
+    rod[p] = (rod[p] || 0) + 1;
+    usadas[p] = true;
+    var ns = dvNichosDoReg(r);
+    if (!ns) { soma('__semreg', p); return; }
+    if (!ns.length) { soma('__gerais', p); return; }
+    ns.forEach(function(c){ soma(c, p); });
+  });
+  // Plataformas fixas aparecem sempre (zero tambem informa); Magalu e Outras
+  // so quando tiveram item no periodo.
+  var cols = plats.filter(function(p){
+    return p === 'Amazon' || p === 'Mercado Livre' || p === 'Shopee' || usadas[p];
+  });
+  function totalLinha(k){
+    var l = cel[k] || {}, t = 0;
+    cols.forEach(function(p){ t += l[p] || 0; });
+    return t;
+  }
+  var linhas = DV_NICHO.ordem.map(function(c){
+    return { k: c, nome: DV_NICHO.nomes[c] || c, cor: dvCorNicho(c) };
+  }).sort(function(a, b){ return (totalLinha(b.k) - totalLinha(a.k)) || a.nome.localeCompare(b.nome, 'pt-BR'); });
+  linhas.push({ k: '__gerais', nome: DV_B_GERAIS.nome, cor: DV_B_GERAIS.cor, esp: true });
+  if (cel.__semreg) linhas.push({ k: '__semreg', nome: DV_B_SEMREG.nome, cor: DV_B_SEMREG.cor, esp: true });
+  function num(n, cls){
+    return '<td class="' + (cls || 'dv-td-n') + (n ? '' : ' dv-np-zero') + '">' + (n || 0) + '</td>';
+  }
+  var html = '<table class="dv-tab dv-np"><tr><th>Nicho</th>';
+  cols.forEach(function(p){ html += '<th>' + esc(p) + '</th>'; });
+  html += '<th>Total</th></tr>';
+  linhas.forEach(function(l){
+    var v = cel[l.k] || {};
+    html += '<tr' + (l.esp ? ' class="dv-np-esp"' : '') + '><td><span class="dv-dot" style="background:' + l.cor + '"></span>' + esc(l.nome) + '</td>';
+    cols.forEach(function(p){ html += num(v[p]); });
+    html += num(totalLinha(l.k), 'dv-td-n dv-np-tot') + '</tr>';
+  });
+  var totRod = 0;
+  html += '<tr class="dv-np-rodape"><td>Itens no período</td>';
+  cols.forEach(function(p){ totRod += rod[p] || 0; html += num(rod[p]); });
+  html += num(totRod, 'dv-td-n dv-np-tot') + '</tr></table>';
+  html += '<div class="dv-grp-nota">Cada célula = itens daquela plataforma que chegaram ao grupo do nicho. ' +
+          'Item que foi a mais de um nicho (quase sempre cupom) conta em cada um, então as linhas podem somar mais que o rodapé. ' +
+          '"Só gerais" = não foi a nenhum grupo de nicho.</div>';
   el.innerHTML = html;
 }
 
