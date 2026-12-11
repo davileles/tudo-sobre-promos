@@ -143,6 +143,14 @@ aba e, se ela estiver em outra página do ML, abre `/cupons` de novo. Antes ela
 só recarregava a página errada: cada visita inseria 1 cupom e terminava em
 "página mudou", e a reverificação dos cupons já confirmados nunca rodava.
 
+**Captcha na página de cupons vira verificação (2.15.3, 11/12/2026).** Quando o
+ML manda a aba de cupons para a tela de verificação (`/captcha/wall`,
+`/gz/account-verification`), o botão *Inserir código* não existe e a extensão
+devolvia `pagina_mudou` — no segundo tropeço o servidor desligava tudo como se a
+página tivesse mudado. Agora ela confere a URL da aba e devolve `verificacao`; o
+servidor põe a inserção em **pausa** (fila guardada, um aviso) e ela volta
+sozinha depois que você resolve a verificação nesse Chrome, sem religar.
+
 Os **seletores** da página vêm do servidor a cada lote (`SELETORES_PADRAO` em
 `insercao-ml-auto.js`, sobrepostos por `CUPONS_ML_AUTO_SELETORES`): se o ML mudar
 a página, corrige-se no servidor sem republicar a extensão.

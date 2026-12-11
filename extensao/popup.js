@@ -89,6 +89,7 @@ async function mlPintar() {
   else {
     if (!s.ligada) partes.push('<span class="ruim">Servidor com a fila desligada (CUPONS_ML_INSERCAO_AUTO)</span>');
     else if (s.disjuntor) partes.push('<span class="ruim">Disjuntor: ' + (s.disjuntor.motivo || '') + '</span>');
+    else if (s.verificacao) partes.push('<span class="ruim">Em pausa: ML pediu verificação.</span> Abra mercadolivre.com.br/cupons neste Chrome e resolva — a inserção volta sozinha.');
     else partes.push('<span class="ok">Ligada</span> · hoje <b>' + s.feitasHoje + '/' + s.tetoDia + '</b>' + (s.folgaHoje ? ' · dia de folga' : '')
       + (s.dentroDaJanela ? '' : ' · fora do horário'));
     partes.push('Na fila: <b>' + (s.naFila || []).length + '</b>' + ((s.naFila || []).length ? ' — ' + s.naFila.slice(0, 6).join(', ') : '')

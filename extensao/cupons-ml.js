@@ -130,6 +130,7 @@ function mlMotivoLegivel(r) {
     case 'teto': return 'Teto do dia atingido';
     case 'folga': return 'Hoje é dia de folga';
     case 'visita_em_andamento': return 'Visita em andamento';
+    case 'verificacao': return 'Em pausa: ML pediu verificação — resolva em mercadolivre.com.br/cupons; volta sozinha' + em;
     default: return 'Servidor: ' + (r.motivo || 'ok');
   }
 }
@@ -277,7 +278,17 @@ async function mlInserirComRecarga(tabId, codigo, sel, tempos) {
       if (!(await mlEsperarCarregar(tabId, 30000))) return { veredito: 'erro', mensagem: 'a aba de cupons foi fechada' };
       const bruto = await mlInserirUmPassos(tabId, codigo, sel, tempos);
       if (!bruto) return { veredito: 'erro', mensagem: 'sem retorno da página' };
-      if (bruto.veredito) return bruto;                      // pagina_mudou etc.
+      if (bruto.veredito) {                                  // pagina_mudou etc.
+        // 11/12/2026 (2.15.3): seletor ausente porque o ML mandou a aba para a
+        // tela de verificacao (captcha) — nao e pagina mudada: o servidor pausa.
+        if (bruto.veredito === 'pagina_mudou') {
+          const aba = await chrome.tabs.get(tabId).catch(() => null);
+          if (ML_RE_ANTIBOT_URL.test((aba && aba.url) || '') || ML_RE_ANTIBOT_URL.test(bruto.mensagem || '')) {
+            return { veredito: 'verificacao', mensagem: 'o ML pediu verificação (captcha) — a página de cupons abriu na tela de verificação' };
+          }
+        }
+        return bruto;
+      }
       return mlClassificar(bruto.resp, bruto.textoTela, bruto.urlTela);
     } catch (e) {
       const m = String(e && e.message || e);
