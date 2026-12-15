@@ -19,6 +19,13 @@ html.visao-operador #tab-ltv { display: none !important; }
 #ltv-bloco .ltv-tab td{text-align:right;padding:6px 10px;border-top:1px solid var(--border);white-space:nowrap}
 #ltv-bloco #ltv-trilhas tr:hover td{background:var(--surface2)}
 #ltv-bloco .ltv-tab th:first-child,#ltv-bloco .ltv-tab td:first-child{text-align:left}
+#ltv-bloco .tc-resumo{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--muted);margin-bottom:10px}
+#ltv-bloco .tc-resumo b{color:var(--text);font-weight:700}
+#ltv-bloco .tc-marca{display:inline-block;margin-left:6px;padding:1px 6px;border:1px solid var(--border);border-radius:8px;font-size:10px;color:var(--muted);cursor:help;vertical-align:middle}
+#ltv-bloco .tc-apagado td{color:var(--muted2)}
+#ltv-bloco .tc-param{display:flex;gap:8px;align-items:flex-start;margin-top:8px}
+#ltv-bloco .tc-param code{flex:1;min-width:0;display:block;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:11px;line-height:1.5;word-break:break-all;background:var(--surface2)}
+#ltv-bloco .tc-nota{font-size:11px;color:var(--muted2);margin-top:8px;line-height:1.6}
 </style>
 <script>
 try {
@@ -2491,7 +2498,7 @@ body.travado > *:not(#login-screen){display:none !important}
       </select>
     </label>
     <label style="font-size:12px;color:var(--muted)">Janela
-      <select id="ltv-janela" onchange="ltvRender()" style="margin-left:6px">
+      <select id="ltv-janela" onchange="ltvRender();trafegoConjuntos(false)" style="margin-left:6px">
         <option value="30">30 dias</option>
         <option value="60">60 dias</option>
         <option value="90">90 dias</option>
@@ -2530,6 +2537,11 @@ body.travado > *:not(#login-screen){display:none !important}
       <div class="card-row"><span class="card-row-label">Custo por membro líquido</span><span class="card-row-val" id="ltv-cac-liq">—</span></div>
       <div class="card-row"><span class="card-row-label">Payback do CAC</span><span class="card-row-val" id="ltv-payback">—</span></div>
     </div>
+  </div>
+
+  <div class="section-title">Por conjunto de anúncio</div>
+  <div class="card" id="tc-card">
+    <div id="tc-corpo" style="font-size:12px;color:var(--muted)">Carregando…</div>
   </div>
 
   <div class="section-title">Comparativo por trilha</div>
@@ -15830,10 +15842,113 @@ async function loadAll() {
 var LTV_DADOS = null;
 
 function ltvAbrir() {
-  if (!LTV_DADOS) ltvCarregar(false); else ltvRender();
+  if (!LTV_DADOS) ltvCarregar(false); else { ltvRender(); trafegoConjuntos(false); }
+}
+
+/* ── Por conjunto de anúncio ──
+   GET /grupos/membros/trafego/conjuntos?dias=N (1 a 31) do baileys. Usa a
+   janela do LTV, limitada a 31 dias. Erro ou 404 (rota ainda fora do ar) so
+   mostra aviso neste cartao; os outros cartoes seguem normais. */
+var TC_PARAM_URL = 'utm_source={{site_source_name}}&utm_medium={{placement}}&utm_campaign={{campaign.name}}&utm_content={{adset.name}}&utm_term={{ad.name}}&adset_id={{adset.id}}&ad_id={{ad.id}}';
+var TC = { dias: null, janela: null, dados: null, erro: false, seq: 0 };
+
+async function trafegoConjuntos(forcar) {
+  var el = document.getElementById('tc-corpo'); if (!el) return;
+  var janela = parseInt(document.getElementById('ltv-janela').value, 10) || 30;
+  var dias = Math.min(31, Math.max(1, janela));
+  TC.janela = janela;
+  if (!forcar && TC.dias === dias && (TC.dados || TC.erro)) { tcRender(); return; }
+  var meu = ++TC.seq;
+  el.innerHTML = 'Carregando…';
+  var dados = null;
+  try {
+    var r = await fetch(SERVER + '/grupos/membros/trafego/conjuntos?dias=' + dias + '&t=' + Date.now(), { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    dados = await r.json();
+    if (!dados || !dados.ok) throw new Error('resposta sem ok');
+  } catch (e) {
+    console.warn('[conjuntos]', e.message);
+    dados = null;
+  }
+  if (meu !== TC.seq) return;   // chegou resposta de um pedido mais novo
+  TC.dias = dias; TC.dados = dados; TC.erro = !dados;
+  tcRender();
+}
+
+function tcCopiarParam(btn) {
+  var feito = function () {
+    var antes = btn.textContent;
+    btn.textContent = '✓ Copiado';
+    setTimeout(function () { btn.textContent = antes; }, 1400);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(TC_PARAM_URL).then(feito).catch(function () { copiaFallback(TC_PARAM_URL, feito); });
+  } else copiaFallback(TC_PARAM_URL, feito);
+}
+
+function _tcBlocoParam() {
+  return '<div class="tc-param"><code>' + esc(TC_PARAM_URL) + '</code>'
+       + '<button class="btn btn-copy btn-sm" style="margin-top:0" onclick="tcCopiarParam(this)">Copiar</button></div>';
+}
+
+function tcRender() {
+  var el = document.getElementById('tc-corpo'); if (!el) return;
+  var notaPeriodo = (TC.janela > 31)
+    ? '<div class="tc-nota">Esta visão vai até 31 dias: mostrando os últimos 31 dias (a janela escolhida é de ' + TC.janela + ' dias).</div>' : '';
+  if (TC.erro || !TC.dados) { el.innerHTML = 'Visão por conjunto ainda não disponível.'; return; }
+  var D = TC.dados, t = D.total || {};
+  var linhas = Array.isArray(D.linhas) ? D.linhas : [];
+  var num = function (v) { return v == null ? '—' : N0(v); };
+  var din = function (v) { return v == null ? '—' : R(v); };
+  var pctIdent = t.cliquesConvite ? PCT((t.identificados || 0) / t.cliquesConvite * 100) : '—';
+  var h = '<div class="tc-resumo">'
+        + '<span>Gasto no período <b>' + din(t.gasto) + '</b></span>'
+        + '<span>Cliques no convite <b>' + num(t.cliquesConvite) + '</b></span>'
+        + '<span>Entradas confirmadas <b>' + num(t.entradasConfirmadas) + '</b></span>'
+        + '<span><b>' + pctIdent + '</b> dos cliques identificados</span>'
+        + '</div>';
+
+  var temConjunto = linhas.some(function (l) { return l.tipo === 'conjunto' || l.tipo === 'conjunto-sem-gasto'; });
+  if (!temConjunto) {
+    h += '<div style="color:var(--text);line-height:1.6">Nenhum anúncio com o parâmetro de URL ainda. Cole o texto abaixo no campo Parâmetros de URL de cada anúncio na Meta. '
+       + 'Os anúncios sem o parâmetro continuam contando normalmente, só não aparecem separados por conjunto.</div>'
+       + _tcBlocoParam();
+  } else {
+    var HZ = ['1', '3', '7', '30'];
+    var ordem = linhas.filter(function (l) { return l.tipo !== 'sem-identificacao'; })
+                      .concat(linhas.filter(function (l) { return l.tipo === 'sem-identificacao'; }));
+    var tb = '<tr><th>Conjunto</th><th>Gasto</th><th>Cliques no convite</th><th>Entradas reais</th><th>Custo por entrada</th>'
+           + '<th>Ficaram 1 dia</th><th>3 dias</th><th>7 dias</th><th>30 dias</th><th>Ainda no grupo</th><th>Custo por quem ficou</th></tr>';
+    ordem.forEach(function (l) {
+      var semId = l.tipo === 'sem-identificacao', conj = l.tipo === 'conjunto';
+      var nome = esc(l.nome || l.chave || '—');
+      if (conj && l.parcial) nome += '<span class="tc-marca" title="Parte dos anúncios deste conjunto ainda não tem o parâmetro de URL. O custo desta linha está acima do real.">parcial</span>';
+      if (l.tipo === 'conjunto-sem-gasto') nome += '<span class="tc-marca" title="Este conjunto ainda não aparece na leitura de gastos da Meta.">sem gasto lido</span>';
+      tb += '<tr' + (semId ? ' class="tc-apagado"' : '') + '><td>' + nome + '</td>'
+          + '<td>' + (conj ? din(l.gasto) : '—') + '</td>'
+          + '<td>' + num(l.cliquesConvite) + '</td>'
+          + '<td>' + num(l.entradasConfirmadas) + '</td>'
+          + '<td>' + (conj ? din(l.custoEntrada) : '—') + '</td>';
+      HZ.forEach(function (hz) {
+        var f = l.ficaram && l.ficaram[hz];
+        if (!f || f.pct == null) { tb += '<td' + (f && f.base ? ' title="' + N0(f.ficaram || 0) + ' de ' + N0(f.base) + '"' : '') + '>—</td>'; return; }
+        tb += '<td title="' + N0(f.ficaram || 0) + ' de ' + N0(f.base || 0) + '">' + PCT(f.pct) + '</td>';
+      });
+      tb += '<td>' + num(l.aindaNoGrupo) + '</td>'
+          + '<td>' + (conj ? din(l.custoQuemFicou) : '—') + '</td></tr>';
+    });
+    h += '<div style="overflow-x:auto"><table class="ltv-tab">' + tb + '</table></div>'
+       + '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--blue)">Parâmetro de URL dos anúncios</summary>'
+       + '<div class="tc-nota" style="margin-top:6px">Para anúncios novos: cole no campo Parâmetros de URL do anúncio na Meta.</div>'
+       + _tcBlocoParam() + '</details>';
+  }
+  var avisos = Array.isArray(D.avisos) ? D.avisos : [];
+  if (avisos.length) h += '<div class="tc-nota">' + avisos.map(function (a) { return '• ' + esc(a); }).join('<br>') + '</div>';
+  el.innerHTML = h + notaPeriodo;
 }
 
 async function ltvCarregar(forcar) {
+  trafegoConjuntos(forcar);
   var st = document.getElementById('ltv-status');
   st.textContent = 'Carregando…';
   var pegar = function (u) { return fetch(u + (u.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now(), { cache: 'no-cache' }).then(function (r) { return r.json(); }); };

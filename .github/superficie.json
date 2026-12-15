@@ -39,6 +39,7 @@
         "function renderTrilhas(",
         "function salvarGruposCfg(",
         "function anunciosAbrir(",
+        "async function trafegoConjuntos(",
         "id=\"panel-anuncios\""
       ]
     },
