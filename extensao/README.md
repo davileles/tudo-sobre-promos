@@ -216,7 +216,8 @@ vez de copiar esses cookies à mão pelo DevTools, a extensão faz isso:
 - **Botão "Enviar sessões"** no popup: testa e envia agora todas as válidas.
 - **Automático a cada 12 h**, com o interruptor ligado e o token salvo: envia
   só a loja cujo cookie mudou desde o último envio. Se nada mudou, nem chama o
-  servidor.
+  servidor. Para decidir se a sessão mudou, ignora os cookies de métrica que
+  variam a toda hora (`csm-hit`, `session-id-time`, `_ga`…) (2.16.1).
 - O popup mostra uma linha por loja: **✓ enviada em dd/mm hh:mm** ou **✗** com
   o motivo e o endereço onde entrar.
 - O cookie nunca fica guardado na extensão (só um resumo para saber se mudou).

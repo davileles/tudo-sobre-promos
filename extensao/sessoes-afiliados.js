@@ -53,6 +53,24 @@ async function saEstado() {
   return sessoesAfiliados || {};
 }
 
+// Cookies que mudam a toda hora sem a sessão mudar (métrica/analytics). O
+// hash ignora esses e ordena por nome, senão o automático de 12 h reenviaria
+// sempre. Só o hash usa a versão normalizada: o cookie enviado vai completo.
+// Como o formato do hash mudou (2.16.1), o 1º automático depois da
+// atualização reenvia uma vez.
+const SA_VOLATEIS = /^(csm-hit|cwr_u|cwr_s|session-id-time|_ga|_gid|_gat|_gcl|_fbp|_uetsid|_uetvid|_dd_s|_hjSession)/;
+
+function saNormalizar(cookie) {
+  return String(cookie || '').split(';')
+    .map(p => p.trim()).filter(Boolean)
+    .filter(p => !SA_VOLATEIS.test(p.split('=')[0].trim()))
+    .sort((x, y) => {
+      const nx = x.split('=')[0], ny = y.split('=')[0];
+      return nx < ny ? -1 : nx > ny ? 1 : (x < y ? -1 : x > y ? 1 : 0);
+    })
+    .join('; ');
+}
+
 async function saHash(texto) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(texto)));
   return [...new Uint8Array(buf)].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -155,7 +173,7 @@ async function saRodar(auto) {
     testes[loja] = { ok: v.ok, motivo: v.motivo };
     resultado[loja] = { ok: v.ok, motivo: v.motivo, enviado: false };
     if (!v.ok) continue;
-    const h = await saHash(v.cookie);
+    const h = await saHash(saNormalizar(v.cookie));
     hashes[loja] = h;
     if (auto && hashEnviado[loja] === h) { resultado[loja].semMudanca = true; continue; }
     sessoes[loja] = v.cookie;

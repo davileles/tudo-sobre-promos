@@ -269,7 +269,7 @@ async function amazonContexto() {
     headers: { 'user-agent': UA, 'accept-language': 'pt-BR,pt;q=0.9', cookie: AMAZON_COOKIE },
     redirect: 'manual',
   });
-  if (r.status >= 300 && r.status < 400) throw new Error('sessão expirada (302) — renove AMAZON_COOKIE');
+  if (r.status >= 300 && r.status < 400) throw new Error('sessão expirada (302) — envie as sessões pela extensão Captura Tica (ou renove AMAZON_COOKIE)');
   if (!r.ok) throw new Error(`página de relatórios: status ${r.status}`);
   const html = await r.text();
 
@@ -363,11 +363,13 @@ async function amazonTagsDoDia(ctx, data) {
     r = await req('https://associados.amazon.com.br/reporting/table?' + qs.toString(), {
       headers: ctx.headers,
     });
-    // 429 esporádico ao varrer a janela de 15 dias: uma pausa resolve.
-    if (r.status !== 429 || tent >= 2) break;
+    // 429 esporádico ao varrer a janela de 15 dias: uma pausa resolve. O 401
+    // no meio da varredura também é limite de requisições (a mesma sessão
+    // coletou tudo na rodada seguinte, 15/12/2026), então repete igual.
+    if ((r.status !== 429 && r.status !== 401) || tent >= 2) break;
     await new Promise((res) => setTimeout(res, 2500 * (tent + 1)));
   }
-  if (r.status === 401) throw new Error('API recusou o token (401) — renove AMAZON_COOKIE');
+  if (r.status === 401) throw new Error('API recusou o token (401) depois de 3 tentativas — limite de requisições ou sessão vencida (envie as sessões pela extensão Captura Tica)');
   if (!r.ok) throw new Error(`reporting/table: status ${r.status}`);
   const j = await jsonAmazon(r);
   return j.records || [];
@@ -669,9 +671,14 @@ async function amazonProdutosVinculadosPagina(ctx, de, ate, skip, token) {
   for (let tent = 0; ; tent++) {
     const r = await req('https://associados.amazon.com.br/reporting/table?' + qs.toString(),
       { headers: ctx.headers });
-    if (r.status === 401) throw new Error('API recusou o token (401) — renove AMAZON_COOKIE');
     if (r.ok) return jsonAmazon(r);
-    if (![429, 500, 502, 503].includes(r.status) || tent >= VINC_ESPERAS.length) {
+    // 401 no meio da varredura costuma ser limite de requisições, não sessão
+    // vencida (15/12/2026: a mesma sessão coletou tudo na rodada seguinte).
+    if (![401, 429, 500, 502, 503].includes(r.status) || tent >= VINC_ESPERAS.length) {
+      if (r.status === 401) {
+        throw new Error(`API recusou o token (401) depois de ${tent + 1} tentativas — `
+          + 'limite de requisições ou sessão vencida (envie as sessões pela extensão Captura Tica)');
+      }
       throw new Error(`produtos vinculados: status ${r.status}`);
     }
     console.log(`[desempenho] Amazon: vinculados status ${r.status}, `
@@ -820,7 +827,11 @@ async function acumularEpcAmazon(ctx, janela, categoriaDe) {
   }
 
   let novos = 0;
+  let primeiroDia = true;
   for (const dia of faltando) {
+    // Pausa entre um dia e o seguinte: consultas em rajada levam a 401/429.
+    if (!primeiroDia) await new Promise((res) => setTimeout(res, AMZ_PAUSA_MS));
+    primeiroDia = false;
     let linhas;
     try { linhas = await amazonProdutosVinculados(ctx, dia, dia); }
     catch (e) {
