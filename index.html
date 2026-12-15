@@ -11,6 +11,7 @@
 html.visao-operador #grp-resultados,
 html.visao-operador #tab-comissao,
 html.visao-operador #tab-trafego,
+html.visao-operador #tab-anuncios,
 html.visao-operador #tab-notas,
 html.visao-operador #tab-ltv { display: none !important; }
 #ltv-bloco .ltv-tab{width:100%;border-collapse:collapse;font-size:12px}
@@ -1308,6 +1309,7 @@ body.travado > *:not(#login-screen){display:none !important}
   <button class="main-tab" id="tab-cliques" onclick="switchTab('cliques')">👆 Cliques</button>
   <button class="main-tab" id="tab-descobertas" onclick="switchTab('descobertas')">🔎 Descobertas</button>
   <button class="main-tab" id="tab-trafego" onclick="switchTab('trafego')">📈 Tráfego</button>
+  <button class="main-tab" id="tab-anuncios" onclick="switchTab('anuncios')">📣 Anúncios</button>
   <button class="main-tab" id="tab-notas" onclick="switchTab('notas')">🧾 Notas Fiscais</button>
   <button class="main-tab" id="tab-grupos" onclick="switchTab('grupos')">🧭 Trilhas</button>
   <button class="main-tab" id="tab-dist" onclick="switchTab('dist')">🔗 Distribuidor</button>
@@ -3140,6 +3142,9 @@ body.travado > *:not(#login-screen){display:none !important}
   <div id="lk-lista"></div>
 </div>
 
+<!-- ════════ ANÚNCIOS DA META (tela servida pelo proxy: painel-cdv/anuncios-ui.js) ════════ -->
+<div class="panel" id="panel-anuncios"><div id="anuncios-raiz"></div></div>
+
 <!-- ════════ NOTAS SHOPEE (comissão extra de vendedores → NFS-e Nacional) ════════ -->
 <div class="panel" id="panel-notas">
   <div class="aviso">
@@ -4007,7 +4012,27 @@ function ggAbrir() {
   document.head.appendChild(s);
 }
 
-var TABS = ['hoje','alertas','filaenvio','agend','enviadas','aprov','divulg','cupom','oferta','livre','disparos','vitrine','monprecos','avisos','cupons','templates','grupos','dist','admgrupos','saude','notaof','conexao','comissao','trafego','descobertas','rastreio','cliques','notas','config'];
+// Anúncios da Meta (desde 15/12/2026): a tela é servida pelo proxy e é a mesma nos
+// painéis CDV e Tica Promos (painel-cdv/anuncios-ui.js) — uma implementação só.
+function anunciosAbrir() {
+  var el = document.getElementById('anuncios-raiz');
+  if (!el) return;
+  var abrir = function() { window.AnunciosMeta.abrir(el, { painel: 'tica', proxy: DIST_PROXY }); };
+  if (window.AnunciosMeta) { abrir(); return; }
+  if (document.getElementById('anuncios-script')) return;
+  el.textContent = 'Carregando…';
+  var s = document.createElement('script');
+  s.id = 'anuncios-script';
+  s.src = DIST_PROXY + '/anuncios/ui.js';
+  s.onload = abrir;
+  s.onerror = function() {
+    s.remove();
+    el.innerHTML = 'Não consegui carregar a tela de anúncios do servidor. <button class="btn" onclick="anunciosAbrir()">Tentar de novo</button>';
+  };
+  document.head.appendChild(s);
+}
+
+var TABS = ['hoje','alertas','filaenvio','agend','enviadas','aprov','divulg','cupom','oferta','livre','disparos','vitrine','monprecos','avisos','cupons','templates','grupos','dist','admgrupos','saude','notaof','conexao','comissao','trafego','anuncios','descobertas','rastreio','cliques','notas','config'];
 function switchTab(name) {
   if (name === 'oferta' && quandoSel('o') === 'janela') carregarJanelaDisparos('o', false);
   if (name === 'cupom' && quandoSel('c') === 'janela') carregarJanelaDisparos('c', false);
@@ -4071,6 +4096,7 @@ function switchTab(name) {
   }
   if (name === 'monprecos') mpCarregar();
   if (name === 'avisos') avCarregar();
+  if (name === 'anuncios') anunciosAbrir();
   if (name === 'notas') { nfsAbrir(); ns2Carregar(); }
   if (name === 'templates') { carregarTemplates(); rodAbrir(); }
   if (name === 'config') { cfgAbrir(); carregarJanelaCupom(); }
@@ -4104,7 +4130,7 @@ var SECOES = [
   // material de trabalho — produtos, cupons e o que alimenta a base
   { id: 'produtos',   label: 'Catálogo',   abas: ['vitrine','cupons','monprecos','avisos','descobertas'] },
   // quanto os envios renderam, depois quanto a audiencia custa/vale
-  { id: 'resultados', label: 'Resultados', abas: ['comissao','cliques','rastreio','trafego','notas'] },
+  { id: 'resultados', label: 'Resultados', abas: ['comissao','cliques','rastreio','trafego','anuncios','notas'] },
   { id: 'grupos',     label: 'Grupos',     abas: ['grupos','dist','admgrupos','saude','notaof'] },
   // como o sistema se comporta: regras, formato das mensagens e contas
   { id: 'ajustes',    label: 'Ajustes',    abas: ['config','templates','conexao'] }
@@ -4114,7 +4140,7 @@ var ROTULO_ABA = {
   divulg: 'Divulgações', cupom: 'Criar cupom', oferta: 'Criar oferta',
   livre: 'Mensagem livre', disparos: 'Disparos de produtos', vitrine: 'Produtos', monprecos: 'Monitor de preços', avisos: 'Avisos de preço',
   cupons: 'Cupons', templates: 'Templates', comissao: 'Comissão',
-  rastreio: 'Rastreio de links', cliques: 'Cliques dos links', descobertas: 'Descobertas', trafego: 'Tráfego e LTV', notas: 'Notas Fiscais', ltv: 'LTV dos membros',
+  rastreio: 'Rastreio de links', cliques: 'Cliques dos links', descobertas: 'Descobertas', trafego: 'Tráfego e LTV', anuncios: 'Anúncios', notas: 'Notas Fiscais', ltv: 'LTV dos membros',
   grupos: 'Trilhas', dist: 'Distribuidor', admgrupos: 'Administrar', saude: 'Saúde dos grupos', notaof: 'Nota das ofertas', conexao: 'Conexão e turnos', config: 'Automação e geral'
 };
 var SECAO_ATUAL = 'hoje';
@@ -10915,7 +10941,7 @@ function aplicarVisaoOperador(t) {
   document.documentElement.classList.toggle('visao-operador', operador);
   try { localStorage.setItem('tsp-visao', operador ? t.id : 'tsp'); } catch (e) {}
   if (!operador) return;
-  ['panel-comissao', 'panel-trafego'].forEach(function (id) {
+  ['panel-comissao', 'panel-trafego', 'panel-anuncios'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el && el.classList.contains('active')) switchTab('filaenvio');
   });

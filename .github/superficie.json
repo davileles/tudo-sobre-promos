@@ -37,7 +37,9 @@
         "function recalcPapeis(",
         "function renderCliquesLinks(",
         "function renderTrilhas(",
-        "function salvarGruposCfg("
+        "function salvarGruposCfg(",
+        "function anunciosAbrir(",
+        "id=\"panel-anuncios\""
       ]
     },
     "sessoes-afiliados.js": {
