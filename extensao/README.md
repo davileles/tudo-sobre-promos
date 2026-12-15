@@ -202,6 +202,29 @@ página intermediária de robô; quando isso acontece, o servidor pede a página
   de novo a cada 10 minutos. Não é erro e não afeta mais nada.
 - O popup mostra a linha **Páginas da Amazon**.
 
+## Sessões de afiliado (coletor de comissões, 2.16.0)
+
+O coletor de comissões (GitHub Actions, `coletar-comissoes.yml`) lê os painéis
+de afiliado da Amazon, do Mercado Livre e da Shopee com o cookie de sessão. Em
+vez de copiar esses cookies à mão pelo DevTools, a extensão faz isso:
+
+- Lê os cookies deste Chrome para o painel de cada loja, **testa a sessão**
+  no mesmo endereço que o coletor usa e manda as que funcionam ao servidor
+  (`POST /afiliados/sessoes`, mesmo token dos cupons do ML). O servidor guarda
+  no repositório privado de dados e o coletor usa dali (os secrets
+  `AMAZON_COOKIE` / `ML_COOKIE` / `SHOPEE_COOKIE` ficam de reserva).
+- **Botão "Enviar sessões"** no popup: testa e envia agora todas as válidas.
+- **Automático a cada 12 h**, com o interruptor ligado e o token salvo: envia
+  só a loja cujo cookie mudou desde o último envio. Se nada mudou, nem chama o
+  servidor.
+- O popup mostra uma linha por loja: **✓ enviada em dd/mm hh:mm** ou **✗** com
+  o motivo e o endereço onde entrar.
+- O cookie nunca fica guardado na extensão (só um resumo para saber se mudou).
+
+**Loja com ✗:** abra o endereço indicado neste Chrome (`associados.amazon.com.br`,
+`mercadolivre.com.br/afiliados` ou `affiliate.shopee.com.br`), entre na conta
+de afiliado e clique de novo em **Enviar sessões**.
+
 ## Aparência
 
 A janela de disparo e o popup da fila usam as mesmas variáveis, tipografia e

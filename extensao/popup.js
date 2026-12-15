@@ -157,3 +157,41 @@ mlEl('ml-resolvi').addEventListener('click', async () => {
 });
 
 mlPintar();
+
+
+// ── Sessões de afiliado (2.16.0) ─────────────────────────────────────────────
+// Cookies da Amazon, do ML e da Shopee para o coletor de comissões. A extensão
+// testa cada sessão neste Chrome e manda as válidas ao servidor; automático a
+// cada 12 h (só o que mudou) ou agora, pelo botão.
+const SA_NOMES = [['amazon', 'Amazon'], ['ml', 'Mercado Livre'], ['shopee', 'Shopee']];
+const saEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const saData = t => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).replace(',', '');
+
+function saPintarEstado(e) {
+  const st = mlEl('sa-status');
+  if (!e || e.ok === false && !e.resultado) { st.innerHTML = '<span class="ruim">' + saEsc((e && e.erro) || 'Sem resposta da extensão.') + '</span>'; return; }
+  const res = e.resultado || {}, quando = e.enviadoEm || {};
+  if (!e.em) { st.textContent = 'Ainda não verificadas. Clique em Enviar sessões (ou espere o envio automático de 12 h).'; return; }
+  const linhas = SA_NOMES.map(([loja, nome]) => {
+    const r = res[loja];
+    if (!r) return nome + ': —';
+    if (!r.ok) return nome + ': <span class="ruim">✗ ' + saEsc(r.motivo || 'falhou') + '</span>';
+    if (r.enviado) return nome + ': <span class="ok">✓ enviada em ' + saData(quando[loja]) + '</span>';
+    if (r.semMudanca && quando[loja]) return nome + ': <span class="ok">✓ enviada em ' + saData(quando[loja]) + '</span> (sem mudança)';
+    return nome + ': <span class="ruim">✗ ' + saEsc(r.motivo || 'não enviada') + '</span>';
+  });
+  linhas.push('Verificadas em ' + saData(e.em) + (e.auto ? ' (automático)' : ''));
+  st.innerHTML = linhas.join('<br>');
+}
+
+async function saPintar() { saPintarEstado(await pedir({ tipo: 'sessoes-estado' })); }
+
+mlEl('sa-enviar').addEventListener('click', async () => {
+  const bt = mlEl('sa-enviar');
+  bt.disabled = true;
+  mlEl('sa-status').textContent = 'Testando as sessões e enviando…';
+  try { saPintarEstado(await pedir({ tipo: 'sessoes-enviar' })); }
+  finally { bt.disabled = false; }
+});
+
+saPintar();

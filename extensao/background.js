@@ -11,6 +11,8 @@ importScripts('paginas-ml.js');
 importScripts('paginas-amazon.js');
 // Relatorio mensal da Shopee (Notas Shopee): pedido pelo servidor, lido pela propria pagina numa janela minimizada.
 importScripts('relatorio-shopee.js');
+// Sessoes de afiliado (Amazon, ML, Shopee) para o coletor de comissoes: le os cookies deste Chrome, testa e envia ao servidor.
+importScripts('sessoes-afiliados.js');
 
 const FILA = 'fila';
 const ULTIMO_LOTE = 'ultimoLote';
@@ -391,6 +393,9 @@ chrome.runtime.onMessage.addListener((msg, _remetente, responder) => {
     chrome.storage.local.get({ [ULTIMO_LOTE]: null }).then(s => responder(s[ULTIMO_LOTE]));
     return true;
   }
+  // Sessoes de afiliado (sessoes-afiliados.js): botao "Enviar sessoes" e estado no popup.
+  if (msg?.tipo === 'sessoes-enviar') { saMensagemEnviar().then(responder); return true; }
+  if (msg?.tipo === 'sessoes-estado') { saMensagemEstado().then(responder, e => responder({ ok: false, erro: e.message })); return true; }
   if (msg?.tipo === 'remover') {
     lerFila().then(f => gravarFila(f.filter(i => i.chave !== msg.chave)).then(() => responder({ ok: true })));
     return true;

@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Captura Tica",
-  "version": "2.15.3",
-  "description": "Junta links para a vitrine do Tica Promos, insere os cupons do Mercado Livre na sua conta, lê a validade deles busca páginas de produto do ML, lê páginas da Amazon (cupons do anúncio) e lê o relatório mensal da Shopee para as notas fiscais.",
+  "version": "2.16.0",
+  "description": "Junta links para a vitrine do Tica Promos, insere os cupons do Mercado Livre na sua conta, lê a validade deles busca páginas de produto do ML, lê páginas da Amazon (cupons do anúncio) e lê o relatório mensal da Shopee para as notas fiscais, e envia as sessões de afiliado (Amazon, ML, Shopee) para o coletor de comissões.",
   "permissions": [
     "contextMenus",
     "scripting",
     "storage",
     "notifications",
-    "alarms"
+    "alarms",
+    "cookies"
   ],
   "host_permissions": [
     "<all_urls>"

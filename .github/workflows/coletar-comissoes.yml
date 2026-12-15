@@ -64,4 +64,7 @@ jobs:
           DIAS_HISTORICO: ${{ github.event.inputs.dias_historico }}
           # No backfill o ledger de EPC tambem pode preencher mais dias por rodada.
           EPC_MAX_DIAS: ${{ github.event.inputs.dias_historico || '8' }}
-        run: node coletar-comissoes.js
+        # rodar-coleta.js carrega antes dados/tsp/sessoes_afiliados.json (cookies
+        # enviados pela extensao Captura Tica): o arquivo vence o secret, e os
+        # secrets AMAZON_COOKIE / ML_COOKIE / SHOPEE_COOKIE ficam de reserva.
+        run: node rodar-coleta.js

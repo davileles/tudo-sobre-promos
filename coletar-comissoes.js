@@ -454,7 +454,7 @@ async function main() {
       `Data alvo: *${ontem}*`, '',
       ...falhas.map(([p, m]) => `• *${p}*: ${m}`), '',
       falhas.some(([, m]) => /sessão expirada|SHOPEE_COOKIE|code /.test(m))
-        ? '_Cookie expirado. Recapture no navegador e atualize o secret._' : '',
+        ? '_Sessão expirada. No Chrome, entre no site da loja e clique em *Enviar sessões* na extensão Captura Tica._' : '',
     ]);
     process.exitCode = 1;
   }

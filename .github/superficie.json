@@ -39,6 +39,11 @@
         "function renderTrilhas(",
         "function salvarGruposCfg("
       ]
+    },
+    "sessoes-afiliados.js": {
+      "obrigatorio": [
+        "async function carregarSessoes("
+      ]
     }
   }
 }
