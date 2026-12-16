@@ -2547,6 +2547,7 @@ body.travado > *:not(#login-screen){display:none !important}
   <div class="section-title">Comparativo por trilha</div>
   <div class="card" style="overflow-x:auto">
     <table class="ltv-tab" id="ltv-trilhas"></table>
+    <div id="ltv-trilhas-nota" style="display:none;font-size:11px;color:var(--amber);margin-top:8px"></div>
     <div style="font-size:11px;color:var(--muted2);margin-top:8px">Clique numa linha para ver os cards, a retenção e as coortes daquela trilha.</div>
   </div>
 
@@ -15837,7 +15838,9 @@ async function loadAll() {
    Por trilha a comissao nao vem separada: e rateada pela participacao da
    trilha nos cliques dos links rastreados. Base de membros: censo diario do
    baileys (total e por nicho). Churn/entradas: ledger de entradas e saidas.
-   Custo: colunas de gasto da planilha — um CAC so, o gasto nao e por trilha.
+   Custo: gasto de anuncio da leitura diaria da Meta (GET /grupos/membros/
+   trafego/nichos, separado por trilha pelo nome do conjunto); a planilha so
+   entra com o estrategista e nos dias sem leitura da Meta.
    ══════════════════════════════════════════════════════════════════════════ */
 var LTV_DADOS = null;
 
@@ -15959,7 +15962,10 @@ async function ltvCarregar(forcar) {
       pegar(SERVER + '/grupos/censo/historico?dias=400'),
       pegar(SERVER + '/grupos/membros/resumo?dias=400'),
       pegar(SERVER + '/grupos/membros/retencao?porNicho=1').catch(function () { return null; }),
-      pegar('https://cdv-proxy-production.up.railway.app/links-stats?dias=31').catch(function () { return null; })
+      pegar('https://cdv-proxy-production.up.railway.app/links-stats?dias=31').catch(function () { return null; }),
+      // Gasto diario da Meta por trilha. Erro, 404 ou sem login: segue sem.
+      fetch(SERVER + '/grupos/membros/trafego/nichos?dias=14&t=' + Date.now(), { cache: 'no-cache' })
+        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]);
     var com = {};
     res[0].forEach(function (r) { var k = dateKey(r.date); com[k] = (com[k] || 0) + r.com; });
@@ -15976,6 +15982,21 @@ async function ltvCarregar(forcar) {
         gasto[dateKey(d)] = { anuncio: numVal(linhas[i][iA]), estrat: iE >= 0 ? numVal(linhas[i][iE]) : 0 };
       }
     }
+
+    // Leitura diaria da Meta: substitui o gasto de anuncio da planilha no dia
+    // (o estrategista continua vindo da planilha) e separa o gasto por trilha.
+    var gastoFonte = {}, gastoTrilha = {}, gastoSemNicho = {};
+    var gpd = (res[6] && res[6].ok && Array.isArray(res[6].gastoPorDia)) ? res[6].gastoPorDia : [];
+    gpd.forEach(function (g) {
+      if (!g || typeof g.dia !== 'string') return;
+      var ant = gasto[g.dia];
+      gasto[g.dia] = { anuncio: Number(g.total) || 0, estrat: ant ? ant.estrat : 0 };
+      gastoFonte[g.dia] = 'meta';
+      Object.keys(g.nichos || {}).forEach(function (id) {
+        (gastoTrilha[id] || (gastoTrilha[id] = {}))[g.dia] = Number(g.nichos[id]) || 0;
+      });
+      if (Number(g.semNicho)) gastoSemNicho[g.dia] = Number(g.semNicho);
+    });
 
     // Trilhas (nichos do censo) e mapa grupo -> trilha.
     var hist = res[2] || {};
@@ -16019,7 +16040,7 @@ async function ltvCarregar(forcar) {
     var ret = { _geral: res[4] ? { curva: res[4].curva, coortes: res[4].coortes, estadias: res[4].estadias, saidasVistas: res[4].saidasVistas, expulsoes: res[4].expulsoes } : null };
     ((res[4] && res[4].nichos) || []).forEach(function (n) { ret[n.id] = n; });
 
-    LTV_DADOS = { com: com, gasto: gasto, trilhas: trilhas, membros: membros, mov: mov, cliques: cliques, ret: ret,
+    LTV_DADOS = { com: com, gasto: gasto, gastoFonte: gastoFonte, gastoTrilha: gastoTrilha, gastoSemNicho: gastoSemNicho, trilhas: trilhas, membros: membros, mov: mov, cliques: cliques, ret: ret,
                   ledgerDesde: res[3] && res[3].ledgerDesde };
     ltvPreencherVisao();
     st.textContent = 'Atualizado · ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -16082,23 +16103,59 @@ function ltvMetricas(visao, dias) {
       cliV += cv; cliT += ct; nCli++; memCli += M[k];
     }
   });
+  // Gasto de anuncio por trilha: so nos dias da janela com leitura da Meta.
+  var GT = (D.gastoTrilha && D.gastoTrilha[visao]) || {}, FT = D.gastoFonte || {};
+  // Entradas/saidas e estrategista so nesses dias: com leitura da Meta, todo
+  // custo por entrada usa so os dias lidos, no numerador e no denominador.
+  var diasGT = 0, gMeta = 0, gTr = 0, entMeta = 0, saiMeta = 0, entTotMeta = 0, gEMeta = 0;
+  dias.forEach(function (k) {
+    if (FT[k] !== 'meta') return;
+    diasGT++; gMeta += (D.gasto[k] && D.gasto[k].anuncio) || 0; gTr += GT[k] || 0;
+    gEMeta += (D.gasto[k] && D.gasto[k].estrat) || 0;
+    var mg = D.mov._geral[k];
+    if (mg) entTotMeta += mg.entradas;
+    if (!geral && !(M[k] > 0)) return;
+    if (MV[k]) { entMeta += MV[k].entradas; saiMeta += MV[k].saidas; }
+  });
   var partCli = geral ? 1 : (cliT ? cliV / cliT : 0);
   var membros = nMem ? somaMem / nMem : 0;
   // Mesma fórmula do card do painel: Σcomissão ÷ Σmembros-dia × 30.
   var arpu  = memCom ? somaCom / memCom * 30 : 0;
   var churn = (membros && nMov) ? (sai / membros) * (30 / nMov) : 0;
   var ltv   = churn > 0 ? arpu / churn : 0;
-  // CAC unico: o gasto nao e separado por trilha, entao divide pelo total de
-  // entradas de todas as trilhas nos dias com registro.
+  // CAC unico (sem leitura da Meta): divide o gasto pelo total de entradas de
+  // todas as trilhas nos dias com registro.
   var cac  = entTot ? gA / entTot : 0;
   var cac2 = entTot ? (gA + gE) / entTot : 0;
+  var gT = geral ? gA : gTr;
+  var cacT = ent ? gT / ent : 0;
+  var pctVerba = geral ? 1 : (gMeta > 0 ? gT / gMeta : 0);
+  // Com leitura da Meta (mesmo parcial), so os dias lidos entram: a visao
+  // geral usa so o gasto da Meta; a trilha usa o proprio gasto e o
+  // estrategista e rateado pela parcela da verba de anuncio que ficou com ela.
+  if (diasGT > 0) {
+    if (geral) {
+      gT   = gMeta;
+      cac  = entTotMeta ? gMeta / entTotMeta : 0;
+      cac2 = entTotMeta ? (gMeta + gEMeta) / entTotMeta : 0;
+      cacT = cac;
+    } else {
+      cacT = entMeta ? gT / entMeta : 0;
+      cac  = cacT;
+      cac2 = entMeta ? (gT + gEMeta * pctVerba) / entMeta : 0;
+    }
+  }
   var ini = M[dias[0]], fim = M[dias[dias.length - 1]];
+  var liq = (ini > 0 && fim > 0) ? fim - ini : null;
   var cliques = geral ? cliT : cliV;
   return {
     visao: visao, geral: geral, somaCom: somaCom, nCom: nCom, membros: membros, arpu: arpu, churn: churn, ltv: ltv,
     ent: ent, sai: sai, nMov: nMov, nMem: nMem, cac: cac, cac2: cac2, gA: gA, gE: gE,
-    liq: (ini > 0 && fim > 0) ? fim - ini : null,
+    liq: liq,
     razao: cac2 > 0 ? ltv / cac2 : 0,
+    gT: gT, diasGT: diasGT, cacT: cacT, pctVerba: pctVerba, gMeta: gMeta,
+    entMeta: entMeta, saiMeta: saiMeta, entTotMeta: entTotMeta, gEMeta: gEMeta,
+    cresc: (liq != null && ini > 0) ? liq / ini : null,
     partCli: partCli, cliques: cliques, nCli: nCli,
     porMil: memCli ? cliques / memCli * 1000 : 0
   };
@@ -16129,7 +16186,10 @@ function ltvRender() {
   el.style.color = _ltvCorRazao(m.razao);
   set('ltv-cac', m.cac ? R(m.cac) : '—');
   set('ltv-cac2', m.cac2 ? R(m.cac2) : '—');
-  set('ltv-cac-liq', m.geral ? ((m.liq && m.liq > 0) ? R((m.gA + m.gE) / m.liq) : (m.liq != null ? 'base encolheu' : '—')) : 'só na visão geral');
+  var liqMeta = m.entTotMeta - m.saiMeta;
+  set('ltv-cac-liq', !m.geral ? 'só na visão geral'
+    : m.diasGT > 0 ? (liqMeta > 0 ? R((m.gMeta + m.gEMeta) / liqMeta) : (m.entTotMeta || m.saiMeta ? 'base encolheu' : '—'))
+    : ((m.liq && m.liq > 0) ? R((m.gA + m.gE) / m.liq) : (m.liq != null ? 'base encolheu' : '—')));
   set('ltv-payback', (m.arpu && m.cac2) ? N1(m.cac2 / m.arpu) + ' meses' : '—');
 
   ltvGraficos(visao, dias);
@@ -16139,7 +16199,9 @@ function ltvRender() {
   var notas = [];
   notas.push('Janela ' + dias[0].split('-').reverse().join('/') + ' → ' + dias[dias.length - 1].split('-').reverse().join('/') + '. ARPU e churn são levados a 30 dias a partir dos dias com dado.');
   notas.push('Por trilha, a comissão é rateada dia a dia pela participação da trilha nos cliques dos links rastreados, só nos dias em que a trilha foi medida pelo censo e teve clique registrado (' + m.nCli + ' dia(s) nesta visão; o histórico de cliques vai até 31 dias). Links fixos não entram no rateio.');
-  notas.push('O CAC é um só para todas as visões: o gasto em anúncio não é separado por trilha, então é dividido pelas entradas de todas as trilhas.');
+  if (m.diasGT > 0) notas.push('O gasto em anúncio vem da leitura diária da Meta (' + m.diasGT + ' de ' + janela + ' dias da janela) e é separado por trilha pelo nome do conjunto de anúncio. Conjuntos que misturam nichos ficam fora das trilhas.'
+    + (m.diasGT < janela ? ' Como a leitura cobre só parte da janela, gasto e custos (CAC, custo por entrada, payback, LTV ÷ CAC) usam só os ' + m.diasGT + ' dias com leitura, no gasto e nas entradas.' : ''));
+  else notas.push('O CAC é um só para todas as visões: o gasto em anúncio não é separado por trilha, então é dividido pelas entradas de todas as trilhas. O gasto por trilha aparece quando houver leitura diária da Meta na janela.');
   if (m.nMov < janela) notas.push('O ledger de entradas e saídas não tem registro em ' + (janela - m.nMov) + ' dia(s) da janela (antes de ' + (D.ledgerDesde ? D.ledgerDesde.slice(0, 10).split('-').reverse().join('/') : '—') + ' ou conta principal fora); churn e CAC usam só os dias registrados.');
   notas.push('Comissão usada é a FOTO do dia (sem revisões de ML/Shopee), mesmo critério da aba Comissão.');
   document.getElementById('ltv-notas').innerHTML = notas.map(function (t) { return '• ' + t; }).join('<br>');
@@ -16154,21 +16216,49 @@ function ltvComparativo(dias) {
     var p = r.curva.find(function (q) { return q.horas === h; });
     return p && p.pct != null ? p.pct + '%' : '—';
   };
-  var h = '<tr><th>Trilha</th><th>Membros</th><th>Entradas</th><th>Saídas</th><th>Churn/mês</th><th>Cliques/mil/dia</th>'
-        + '<th>Comissão</th><th>ARPU/mês</th><th>LTV</th><th>LTV ÷ CAC</th><th>Ficam 1 dia</th><th>Ficam 7 dias</th></tr>';
+  var sinal = function (v) { return (v > 0 ? '+' : '') + N0(v); };
+  var mg = ltvMetricas('_geral', dias);
+  // Leitura da Meta so em parte da janela: gasto e custos usam so esses dias.
+  var parcial = mg.diasGT > 0 && mg.diasGT < dias.length;
+  var tG = parcial ? ' title="Gasto e custos consideram só os ' + mg.diasGT + ' dias com gasto lido da Meta"' : '';
+  var h = '<tr><th>Trilha</th><th>Membros</th><th>Entradas</th><th>Saídas</th><th>Saldo</th><th>Crescimento</th><th>Churn/mês</th><th>Cliques/mil/dia</th>'
+        + '<th>Comissão</th><th>ARPU/mês</th><th>LTV</th><th>LTV ÷ CAC</th>'
+        + '<th' + tG + '>Gasto em anúncio</th><th' + tG + '>% da verba</th><th' + tG + '>Custo por entrada</th><th' + tG + '>Custo por membro a mais</th>'
+        + '<th>Ficam 1 dia</th><th>Ficam 7 dias</th></tr>';
   linhas.forEach(function (l) {
-    var m = ltvMetricas(l.id, dias);
+    var m = l.id === '_geral' ? mg : ltvMetricas(l.id, dias);
+    var saldo = m.ent - m.sai, temG = m.diasGT > 0, saldoMeta = m.entMeta - m.saiMeta;
     h += '<tr style="cursor:pointer' + (l.id === '_geral' ? ';font-weight:700' : '') + '" onclick="document.getElementById(\'ltv-visao\').value=\'' + l.id + '\';ltvRender()">'
        + '<td>' + l.nome + '</td><td>' + (m.membros ? N0(m.membros) : '—') + '</td>'
        + '<td>' + N0(m.ent) + '</td><td>' + N0(m.sai) + '</td>'
+       + '<td>' + sinal(saldo) + '</td>'
+       + '<td>' + (m.cresc == null ? '—' : (m.cresc > 0 ? '+' : '') + PCT(m.cresc * 100)) + '</td>'
        + '<td>' + (m.churn ? PCT(m.churn * 100) : '—') + '</td>'
        + '<td>' + (m.porMil ? N1(m.porMil) : '—') + '</td>'
        + '<td>' + R(m.somaCom) + '</td><td>' + (m.arpu ? R(m.arpu) : '—') + '</td>'
        + '<td>' + (m.ltv ? R(m.ltv) : '—') + '</td>'
        + '<td style="color:' + _ltvCorRazao(m.razao) + '">' + (m.razao ? N1(m.razao) + '×' : '—') + '</td>'
+       + '<td>' + (temG ? R(m.gT) : '—') + '</td>'
+       + '<td>' + (temG ? PCT(m.pctVerba * 100) : '—') + '</td>'
+       + '<td>' + (temG && m.cacT ? R(m.cacT) : '—') + '</td>'
+       + '<td>' + (temG && saldoMeta > 0 ? R(m.gT / saldoMeta) : '—') + '</td>'
        + '<td>' + ret(l.id, 24) + '</td><td>' + ret(l.id, 168) + '</td></tr>';
   });
+  // Gasto da Meta em conjuntos que misturam nichos (ou sem nicho no nome).
+  var SN = D.gastoSemNicho || {}, sn = 0;
+  dias.forEach(function (k) { if ((D.gastoFonte || {})[k] === 'meta') sn += SN[k] || 0; });
+  if (sn > 0 && mg && mg.diasGT > 0) {
+    h += '<tr class="tc-apagado"><td>Conjuntos mistos ou sem nicho</td>'
+       + '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>'
+       + '<td>' + R(sn) + '</td><td>' + (mg.gMeta > 0 ? PCT(sn / mg.gMeta * 100) : '—') + '</td>'
+       + '<td>—</td><td>—</td><td>—</td><td>—</td></tr>';
+  }
   tb.innerHTML = h;
+  var nota = document.getElementById('ltv-trilhas-nota');
+  if (nota) {
+    nota.textContent = parcial ? 'Gasto e custos por trilha consideram só os ' + mg.diasGT + ' dias da janela com gasto lido da Meta.' : '';
+    nota.style.display = parcial ? '' : 'none';
+  }
 }
 
 function _ltvCores() {
