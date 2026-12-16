@@ -4029,7 +4029,7 @@ function ggAbrir() {
 function anunciosAbrir() {
   var el = document.getElementById('anuncios-raiz');
   if (!el) return;
-  var abrir = function() { window.AnunciosMeta.abrir(el, { painel: 'tica', proxy: DIST_PROXY }); };
+  var abrir = function() { window.AnunciosMeta.abrir(el, { painel: 'tica', proxy: DIST_PROXY, servidor: SERVER }); };
   if (window.AnunciosMeta) { abrir(); return; }
   if (document.getElementById('anuncios-script')) return;
   el.textContent = 'Carregando…';
