@@ -56,6 +56,13 @@
         "const ARQ_NICHOS",
         "async function coletarEtiquetasMl("
       ]
+    },
+    "shopee-status.js": {
+      "obrigatorio": [
+        "function itemCancelado(",
+        "function resumirConversao(",
+        "async function descobrirCamposStatus("
+      ]
     }
   }
 }

@@ -41,6 +41,10 @@
 // janela móvel. Amazon não revisa nada. ML e Shopee revisam nos dois sentidos
 // (pedido cancelado ou aprovado depois). Quem quiser o número fechado usa os
 // campos Rev; quem quiser a série histórica usa a foto.
+//
+// Desde 16/12/2026 a Shopee le o status do pedido (shopee-status.js) e item
+// cancelado ou marcado como fraude nao e somado (vale para os campos Rev; a
+// foto do dia ja gravada continua congelada).
 
 const REPO_DADOS = process.env.REPO_DADOS || 'davileles/cdv-tsp-dados';
 const ARQUIVO = process.env.ARQUIVO_COMISSOES || 'tsp/comissoes-afiliados.json';
@@ -70,6 +74,9 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
 
 const crypto = require('crypto');
 const { atualizarDesempenho } = require('./desempenho.js');
+const {
+  descobrirCamposStatus, selecaoStatus, resumirConversao, somarPorStatus, logPorStatus,
+} = require('./shopee-status.js');
 
 // ── utilidades ────────────────────────────────────────────────────────────
 
@@ -267,24 +274,40 @@ async function shopeeCliques(data) {
   return j.data?.total_count ?? null;
 }
 
+// Desde 16/12/2026 item cancelado ou marcado como fraude nao entra na soma
+// (shopee-status.js); o total descontado e a distribuicao por status vao pro log.
 async function shopeeVendas(data) {
+  const campos = await descobrirCamposStatus(shopeeGql);
+  const sel = selecaoStatus(campos);
   let scrollId = null, comissao = 0, vendas = 0, guard = 0;
+  let vendasCanc = 0, comissaoCanc = 0, pedidosCanc = 0;
+  const porStatus = {};
   do {
     const sc = scrollId ? `, scrollId:"${scrollId}"` : '';
     const d = await shopeeGql(`{ conversionReport(purchaseTimeStart:${inicioDoDia(data)}, `
       + `purchaseTimeEnd:${fimDoDia(data)}, limit:500${sc}){ `
-      + 'nodes { totalCommission orders { items { actualAmount } } } '
+      + `nodes { totalCommission ${sel.no} orders { ${sel.pedido} items { actualAmount itemTotalCommission ${sel.item} } } } `
       + 'pageInfo { hasNextPage scrollId } } }');
 
     const rep = d?.conversionReport;
     if (!rep) throw new Error('conversionReport vazio');
     for (const n of rep.nodes || []) {
-      comissao += parseFloat(n.totalCommission || 0);
-      for (const o of n.orders || []) for (const it of o.items || []) vendas += parseFloat(it.actualAmount || 0);
+      const r = resumirConversao(n);
+      vendas += r.vendas;
+      comissao += r.comissao;
+      vendasCanc += r.vendasCanceladas;
+      comissaoCanc += r.comissaoCancelada;
+      if (!r.valida) pedidosCanc += 1;
+      somarPorStatus(porStatus, r.porStatus);
     }
     scrollId = rep.pageInfo?.hasNextPage ? rep.pageInfo.scrollId : null;
   } while (scrollId && ++guard < 30);
 
+  logPorStatus('[coleta]', data, porStatus);
+  if (vendasCanc > 0 || comissaoCanc > 0) {
+    console.log(`[coleta] Shopee ${data}: descontado cancelado/fraude — ${pedidosCanc} conversao(oes) inteira(s), `
+      + `vendas R$ ${num(vendasCanc).toFixed(2)}, comissao R$ ${num(comissaoCanc).toFixed(2)}`);
+  }
   return { vendas: num(vendas), comissao: num(comissao) };
 }
 

@@ -12,8 +12,12 @@
 //
 // Este módulo NUNCA pode derrubar a coleta principal. Toda a chamada em
 // coletar-comissoes.js fica em try/catch e uma falha aqui só registra aviso.
+//
+// Desde 16/12/2026 item da Shopee cancelado ou marcado como fraude nao e
+// somado (shopee-status.js); o cancelado do dia vai a parte em comissoes-nichos.
 
 const crypto = require('crypto');
+const { descobrirCamposStatus, selecaoStatus, itemCancelado, resumirConversao } = require('./shopee-status.js');
 
 const REPO_DADOS = process.env.REPO_DADOS || 'davileles/cdv-tsp-dados';
 const ARQ_DESEMPENHO = process.env.ARQUIVO_DESEMPENHO || 'tsp/desempenho-produtos.json';
@@ -103,7 +107,10 @@ function mesclarComissoesNichos(arquivo, coleta, agoraIso, maxDias = NICHOS_DIAS
     (out.dias[dia] = out.dias[dia] || {}).amazon = { porTag };
   }
   for (const [dia, porNicho] of Object.entries(coleta.shopee || {})) {
-    (out.dias[dia] = out.dias[dia] || {}).shopee = { porNicho };
+    const sec = { porNicho };
+    const canc = coleta.shopeeCancelado && coleta.shopeeCancelado[dia];
+    if (canc) sec.cancelado = canc;
+    (out.dias[dia] = out.dias[dia] || {}).shopee = sec;
   }
   for (const [dia, ml] of Object.entries(coleta.ml || {})) {
     (out.dias[dia] = out.dias[dia] || {}).ml = { porEtiqueta: ml?.porEtiqueta || {}, porNicho: ml?.porNicho || {} };
@@ -226,9 +233,12 @@ async function descobrirCampoSubId() {
 
 // porNicho (opcional): recebe a soma de TODAS as conversoes do periodo por
 // nicho do sub_id (inclusive as sem ref, que caem em 'sem').
-async function shopeeConversaoPorSubId(inicio, fim, porNicho = null) {
+// cancelado (opcional): recebe { pedidos, vendas, comissao } do que foi
+// descartado por estar cancelado ou marcado como fraude (shopee-status.js).
+async function shopeeConversaoPorSubId(inicio, fim, porNicho = null, cancelado = null) {
   const campo = await descobrirCampoSubId();
   if (!campo) return {};
+  const sel = selecaoStatus(await descobrirCamposStatus(shopeeGql));
 
   const out = {};
   let scrollId = null, guard = 0;
@@ -236,28 +246,33 @@ async function shopeeConversaoPorSubId(inicio, fim, porNicho = null) {
     const sc = scrollId ? `, scrollId:"${scrollId}"` : '';
     const d = await shopeeGql(`{ conversionReport(purchaseTimeStart:${inicio}, `
       + `purchaseTimeEnd:${fim}, limit:500${sc}){ `
-      + `nodes { ${campo} totalCommission orders { items { actualAmount } } } `
+      + `nodes { ${campo} totalCommission ${sel.no} `
+      + `orders { ${sel.pedido} items { actualAmount itemTotalCommission ${sel.item} } } } `
       + 'pageInfo { hasNextPage scrollId } } }');
 
     const rep = d?.conversionReport;
     if (!rep) break;
     for (const n of rep.nodes || []) {
       const bruto = n[campo];
+      const r = resumirConversao(n);
+      if (cancelado) {
+        if (!r.valida) cancelado.pedidos += 1;
+        cancelado.vendas = num(cancelado.vendas + r.vendasCanceladas);
+        cancelado.comissao = num(cancelado.comissao + r.comissaoCancelada);
+      }
+      // Conversao inteiramente cancelada sem comissao valida nao cria nicho nem ref.
+      if (!r.valida && !r.comissao) continue;
       if (porNicho) {
-        let vendasNo = 0;
-        for (const o of n.orders || []) for (const it of o.items || []) vendasNo += parseFloat(it.actualAmount || 0) || 0;
         acumularNicho(porNicho, nichoShopee(bruto), {
-          cliques: null, pedidos: 1, vendas: vendasNo, comissao: parseFloat(n.totalCommission || 0) || 0,
+          cliques: null, pedidos: r.valida ? 1 : 0, vendas: r.vendas, comissao: r.comissao,
         });
       }
       const ref = refShopee(bruto);
       if (!ref) continue;
       const reg = out[ref] || (out[ref] = { pedidos: 0, vendas: 0, comissao: 0 });
-      reg.pedidos += 1;
-      reg.comissao = num(reg.comissao + parseFloat(n.totalCommission || 0));
-      for (const o of n.orders || []) {
-        for (const it of o.items || []) reg.vendas = num(reg.vendas + parseFloat(it.actualAmount || 0));
-      }
+      if (r.valida) reg.pedidos += 1;
+      reg.comissao = num(reg.comissao + r.comissao);
+      reg.vendas = num(reg.vendas + r.vendas);
     }
     scrollId = rep.pageInfo?.hasNextPage ? rep.pageInfo.scrollId : null;
   } while (scrollId && ++guard < 30);
@@ -1682,6 +1697,7 @@ let _itensMinimos = false;
 async function shopeeItensComprados(inicio, fim) {
   const campo = await descobrirCampoSubId();
   if (!campo) return [];
+  const sel = selecaoStatus(await descobrirCamposStatus(shopeeGql));
 
   const saida = [];
   let scrollId = null, guard = 0;
@@ -1689,7 +1705,7 @@ async function shopeeItensComprados(inicio, fim) {
     const sc = scrollId ? `, scrollId:"${scrollId}"` : '';
     const consulta = (itens) => shopeeGql(`{ conversionReport(purchaseTimeStart:${inicio}, `
       + `purchaseTimeEnd:${fim}, limit:500${sc}){ `
-      + `nodes { ${campo} orders { items { ${itens} } } } `
+      + `nodes { ${campo} ${sel.no} orders { ${sel.pedido} items { ${itens} ${sel.item} } } } `
       + 'pageInfo { hasNextPage scrollId } } }');
     let d;
     if (!_itensMinimos) {
@@ -1707,7 +1723,11 @@ async function shopeeItensComprados(inicio, fim) {
       const bruto = n[campo];
       const ref = refShopee(bruto);
       for (const o of n.orders || []) {
-        for (const it of o.items || []) saida.push({ ref, item: it });
+        for (const it of o.items || []) {
+          // Cancelado ou fraude nao entra no historico nem nas descobertas.
+          if (itemCancelado(it, o, n)) continue;
+          saida.push({ ref, item: it });
+        }
       }
     }
     scrollId = rep.pageInfo?.hasNextPage ? rep.pageInfo.scrollId : null;
@@ -1758,7 +1778,14 @@ async function desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, regi
         }
       }
       const convNicho = {};
-      const conversoes = await shopeeConversaoPorSubId(inicioDoDia(data), fimDoDia(data), convNicho);
+      const cancelado = { pedidos: 0, vendas: 0, comissao: 0 };
+      const conversoes = await shopeeConversaoPorSubId(inicioDoDia(data), fimDoDia(data), convNicho, cancelado);
+      // Cancelado/fraude descartado do dia: vai a parte em comissoes-nichos.
+      if (nichos && (cancelado.pedidos > 0 || cancelado.comissao > 0)) {
+        (nichos.shopeeCancelado = nichos.shopeeCancelado || {})[data] = {
+          pedidos: cancelado.pedidos, vendas: num(cancelado.vendas), comissao: num(cancelado.comissao),
+        };
+      }
       // Por nicho do grupo (segundo slot do sub_id). Cliques null = cookie fora.
       if (nichos && _campoSubId) {
         const porNicho = {};
