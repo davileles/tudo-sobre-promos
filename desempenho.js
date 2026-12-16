@@ -62,6 +62,55 @@ function refShopee(bruto) {
   return s.split('-').map((x) => x.trim()).find(Boolean) || '';
 }
 
+// ── Comissao por nicho de grupo (16/12/2026) ─────────────────────────────
+// Desde 16/12/2026 o baileys-server gera o link da Shopee de cada envio a
+// grupo com subIds [ref, 'n' + nicho]: no relatorio o sub_id vem como
+// "ref-nbebidas---". O SEGUNDO slot, quando e 'n' + um dos slugs, e o nicho;
+// sem ele (link antigo, outro canal, sem sub_id) o nicho e 'sem'. O casamento
+// por produto (refShopee, primeiro slot) nao muda.
+// Arquivo proprio tsp/comissoes-nichos.json, 120 dias, dia reescrito inteiro.
+const ARQ_NICHOS = process.env.ARQUIVO_COMISSOES_NICHOS || 'tsp/comissoes-nichos.json';
+const NICHOS_DIAS = 120;
+const SLUGS_NICHO = ['babykids', 'bebidas', 'ferramentas', 'geral'];
+
+function nichoShopee(bruto) {
+  let seg = '';
+  if (Array.isArray(bruto)) seg = String(bruto[1] || '');
+  else seg = String(bruto || '').split('-')[1] || '';
+  seg = seg.trim().toLowerCase();
+  if (seg.startsWith('n') && SLUGS_NICHO.includes(seg.slice(1))) return seg.slice(1);
+  return 'sem';
+}
+
+// Soma um registro {cliques, pedidos, vendas, comissao} em acc[chave].
+// cliques null = desconhecido (cookie da Shopee fora): fica null.
+function acumularNicho(acc, chave, reg) {
+  const a = acc[chave] || (acc[chave] = { cliques: reg.cliques == null ? null : 0, pedidos: 0, vendas: 0, comissao: 0 });
+  if (reg.cliques != null) a.cliques = (a.cliques || 0) + (Number(reg.cliques) || 0);
+  a.pedidos += Number(reg.pedidos) || 0;
+  a.vendas = num(a.vendas + (Number(reg.vendas) || 0));
+  a.comissao = num(a.comissao + (Number(reg.comissao) || 0));
+  return acc;
+}
+
+// Mescla a coleta desta rodada no arquivo: cada dia coletado SUBSTITUI a
+// secao da loja naquele dia (o coletor reprocessa janelas: somar dobraria).
+// Dia/loja que nao respondeu nesta rodada fica como estava. Mantem 120 dias.
+function mesclarComissoesNichos(arquivo, coleta, agoraIso, maxDias = NICHOS_DIAS) {
+  const out = arquivo && typeof arquivo === 'object' ? arquivo : {};
+  out.dias = out.dias && typeof out.dias === 'object' ? out.dias : {};
+  for (const [dia, porTag] of Object.entries(coleta.amazon || {})) {
+    (out.dias[dia] = out.dias[dia] || {}).amazon = { porTag };
+  }
+  for (const [dia, porNicho] of Object.entries(coleta.shopee || {})) {
+    (out.dias[dia] = out.dias[dia] || {}).shopee = { porNicho };
+  }
+  const dias = Object.keys(out.dias).sort();
+  while (dias.length > maxDias) delete out.dias[dias.shift()];
+  out.atualizadoEm = agoraIso;
+  return { atualizadoEm: out.atualizadoEm, dias: out.dias };
+}
+
 // ── GitHub ────────────────────────────────────────────────────────────────
 
 async function lerJson(caminho, padrao = null) {
@@ -172,7 +221,9 @@ async function descobrirCampoSubId() {
   return _campoSubId;
 }
 
-async function shopeeConversaoPorSubId(inicio, fim) {
+// porNicho (opcional): recebe a soma de TODAS as conversoes do periodo por
+// nicho do sub_id (inclusive as sem ref, que caem em 'sem').
+async function shopeeConversaoPorSubId(inicio, fim, porNicho = null) {
   const campo = await descobrirCampoSubId();
   if (!campo) return {};
 
@@ -189,6 +240,13 @@ async function shopeeConversaoPorSubId(inicio, fim) {
     if (!rep) break;
     for (const n of rep.nodes || []) {
       const bruto = n[campo];
+      if (porNicho) {
+        let vendasNo = 0;
+        for (const o of n.orders || []) for (const it of o.items || []) vendasNo += parseFloat(it.actualAmount || 0) || 0;
+        acumularNicho(porNicho, nichoShopee(bruto), {
+          cliques: null, pedidos: 1, vendas: vendasNo, comissao: parseFloat(n.totalCommission || 0) || 0,
+        });
+      }
       const ref = refShopee(bruto);
       if (!ref) continue;
       const reg = out[ref] || (out[ref] = { pedidos: 0, vendas: 0, comissao: 0 });
@@ -207,7 +265,8 @@ async function shopeeConversaoPorSubId(inicio, fim) {
 // Cliques vêm do painel (cookie), não da Open API. As linhas trazem o sub_id em
 // alguma chave cujo nome também varia — aqui dá para inspecionar o objeto e
 // escolher a chave certa em tempo de execução, sem risco de derrubar a query.
-async function shopeeCliquesPorSubId(inicio, fim) {
+// cliquesPorNicho (opcional): recebe { nicho: cliques } de todas as linhas.
+async function shopeeCliquesPorSubId(inicio, fim, cliquesPorNicho = null) {
   const out = {};
   let pagina = 1, chave = null;
   for (; pagina <= 50; pagina++) {
@@ -239,6 +298,10 @@ async function shopeeCliquesPorSubId(inicio, fim) {
     }
 
     for (const l of linhas) {
+      if (cliquesPorNicho) {
+        const ni = nichoShopee(l[chave]);
+        cliquesPorNicho[ni] = (cliquesPorNicho[ni] || 0) + 1;
+      }
       const ref = refShopee(l[chave]);
       if (!ref) continue;
       out[ref] = (out[ref] || 0) + 1;
@@ -962,7 +1025,7 @@ async function acumularEpcAmazon(ctx, janela, categoriaDe) {
   return novos;
 }
 
-async function desempenhoAmazon(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta) {
+async function desempenhoAmazon(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos = null) {
   if (!AMAZON_COOKIE) {
     console.log('[desempenho] AMAZON_COOKIE ausente — Amazon por tag ignorada');
     return 0;
@@ -983,22 +1046,28 @@ async function desempenhoAmazon(janela, atribuicoes, registrar, coletarNaoAtribu
       continue;
     }
 
+    // Todas as tags do dia (pool, padrao e as tags por grupo/nicho), antes do
+    // filtro do pool: e o que tsp/comissoes-nichos.json guarda em porTag.
+    const porTag = {};
     for (const l of linhas) {
       const ref = String(l.tag_value || '');
-      // Fora do pool = tag padrão da conta ou tráfego de outro canal: não é
-      // atribuível a produto e ficaria errado no ranking.
-      if (!doPool.has(ref)) continue;
       const registro = {
         cliques: Math.round(numApi(l.clicks)),
         pedidos: Math.round(numApi(l.total_ordered_items)),
         vendas: num(numApi(l.shipped_revenue)),
         comissao: num(numApi(l.total_earnings)),
       };
-      if (!registro.cliques && !registro.pedidos && !registro.vendas && !registro.comissao) continue;
+      const vazio = !registro.cliques && !registro.pedidos && !registro.vendas && !registro.comissao;
+      if (ref && !vazio) acumularNicho(porTag, ref, registro);
+      // Fora do pool = tag padrão da conta ou tráfego de outro canal: não é
+      // atribuível a produto e ficaria errado no ranking.
+      if (!doPool.has(ref)) continue;
+      if (vazio) continue;
       const attr = resolver(ref, dia);
       if (!attr) continue; // tráfego anterior à primeira atribuição desse ref
       mudou += registrar(dia, attr, registro);
     }
+    if (nichos) nichos.amazon[dia] = porTag;
     await new Promise((res) => setTimeout(res, AMZ_PAUSA_MS));
   }
 
@@ -1574,7 +1643,7 @@ async function shopeeItensComprados(inicio, fim) {
   return saida;
 }
 
-async function desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta) {
+async function desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos = null) {
   if (!SHOPEE_APP_ID || !SHOPEE_SECRET) {
     console.log('[desempenho] SHOPEE_APP_ID/SHOPEE_SECRET ausentes — Shopee ignorada');
     return 0;
@@ -1606,14 +1675,29 @@ async function desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, regi
   for (const data of janela) {
     try {
       let cliques = {};
+      let cliquesNicho = {};
       if (!semCliques) {
-        try { cliques = await shopeeCliquesPorSubId(inicioDoDia(data), fimDoDia(data)); }
+        try { cliques = await shopeeCliquesPorSubId(inicioDoDia(data), fimDoDia(data), cliquesNicho); }
         catch (e) {
           semCliques = true;
+          cliquesNicho = {};
           console.warn(`[desempenho] Shopee: cliques indisponiveis (${e.message}) — seguindo so com as vendas da Open API`);
         }
       }
-      const conversoes = await shopeeConversaoPorSubId(inicioDoDia(data), fimDoDia(data));
+      const convNicho = {};
+      const conversoes = await shopeeConversaoPorSubId(inicioDoDia(data), fimDoDia(data), convNicho);
+      // Por nicho do grupo (segundo slot do sub_id). Cliques null = cookie fora.
+      if (nichos && _campoSubId) {
+        const porNicho = {};
+        for (const k of new Set([...Object.keys(convNicho), ...Object.keys(cliquesNicho)])) {
+          const c = convNicho[k] || { pedidos: 0, vendas: 0, comissao: 0 };
+          porNicho[k] = {
+            cliques: semCliques ? null : (cliquesNicho[k] || 0),
+            pedidos: c.pedidos, vendas: num(c.vendas), comissao: num(c.comissao),
+          };
+        }
+        nichos.shopee[data] = porNicho;
+      }
 
       const refs = new Set([...Object.keys(cliques), ...Object.keys(conversoes)]);
       for (const ref of refs) {
@@ -1749,16 +1833,32 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
   };
 
   // Cada loja é isolada: falha em uma não derruba a outra nem a coleta principal.
+  // nichos: comissao por tag (Amazon) e por nicho do sub_id (Shopee), por dia.
+  const nichos = { amazon: {}, shopee: {} };
   let mudou = 0;
   try {
-    mudou += await desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta);
+    mudou += await desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos);
   } catch (e) {
     console.warn('[desempenho] Shopee falhou:', e.message);
   }
   try {
-    mudou += await desempenhoAmazon(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta);
+    mudou += await desempenhoAmazon(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos);
   } catch (e) {
     console.warn('[desempenho] Amazon falhou:', e.message);
+  }
+  // Arquivo proprio e try proprio: nunca derruba a coleta.
+  const diasNichos = new Set([...Object.keys(nichos.amazon), ...Object.keys(nichos.shopee)]);
+  if (diasNichos.size) {
+    try {
+      const { dados: antNichos } = await lerJson(ARQ_NICHOS, { dias: {} });
+      const novoNichos = mesclarComissoesNichos(antNichos, nichos, new Date().toISOString());
+      await gravarJson(ARQ_NICHOS, novoNichos,
+        `chore: comissao por nicho (${diasNichos.size} dia(s))`);
+      console.log(`[desempenho] comissao por nicho: ${diasNichos.size} dia(s) — `
+        + `Amazon ${Object.keys(nichos.amazon).length}, Shopee ${Object.keys(nichos.shopee).length}`);
+    } catch (e) {
+      console.warn('[desempenho] comissao por nicho nao gravou —', e.message);
+    }
   }
   try {
     mudou += await desempenhoAwin(janela, atribuicoes, registrar);
@@ -1851,4 +1951,4 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
   console.log(`[desempenho] gravado — ${mudou} registro(s)`);
 }
 
-module.exports = { atualizarDesempenho };
+module.exports = { atualizarDesempenho, nichoShopee, refShopee, acumularNicho, mesclarComissoesNichos };

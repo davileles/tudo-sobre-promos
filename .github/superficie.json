@@ -47,6 +47,14 @@
       "obrigatorio": [
         "async function carregarSessoes("
       ]
+    },
+    "desempenho.js": {
+      "obrigatorio": [
+        "async function atualizarDesempenho(",
+        "function nichoShopee(",
+        "function mesclarComissoesNichos(",
+        "const ARQ_NICHOS"
+      ]
     }
   }
 }
