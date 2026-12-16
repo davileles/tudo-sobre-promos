@@ -71,7 +71,7 @@ function refShopee(bruto) {
 // Arquivo proprio tsp/comissoes-nichos.json, 120 dias, dia reescrito inteiro.
 const ARQ_NICHOS = process.env.ARQUIVO_COMISSOES_NICHOS || 'tsp/comissoes-nichos.json';
 const NICHOS_DIAS = 120;
-const SLUGS_NICHO = ['babykids', 'bebidas', 'ferramentas', 'geral'];
+const SLUGS_NICHO = ['babykids', 'bebidas', 'cupons', 'ferramentas', 'geral'];
 
 function nichoShopee(bruto) {
   let seg = '';
