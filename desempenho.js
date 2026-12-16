@@ -1231,6 +1231,82 @@ function logarCamposMl(linha) {
     : '[desempenho] ML: nenhum campo de sub_id/tag no payload — venda indireta segue sem origem');
 }
 
+// ── Sonda: endpoint da aba "Etiqueta de rastreamento" do ML (16/12/2026) ──
+// So leitura. Tenta candidatos de endpoint e registra no log o FORMATO de cada
+// resposta (chaves, tamanhos de lista), nunca o corpo cru nem cabecalhos. Os
+// unicos valores registrados sao de chaves de nome/aba (id, name, tag...), que
+// sao nomes de etiqueta, nao dado pessoal. Desliga com ML_SONDA_ETIQUETAS=0.
+const CHAVES_VALOR_SONDA = /^(id|name|tag|tag_name|label|title|key|metric_tab|type|tab)$/i;
+function resumirEstruturaMl(raiz) {
+  const valores = [];
+  const descrever = (v, prof) => {
+    if (v === null) return 'null';
+    if (Array.isArray(v)) {
+      const pri = v[0];
+      if (pri && typeof pri === 'object' && !Array.isArray(pri) && prof < 3) {
+        return `[${v.length}]{${resumirObj(pri, prof + 1)}}`;
+      }
+      return `[${v.length}]${v.length ? ':' + (Array.isArray(pri) ? 'array' : typeof pri) : ''}`;
+    }
+    if (typeof v === 'object') return prof < 3 ? `{${resumirObj(v, prof + 1)}}` : '{…}';
+    if (typeof v === 'string') return `str(${v.length})`;
+    return typeof v;
+  };
+  const resumirObj = (o, prof) => Object.keys(o).map((k) => {
+    const v = o[k];
+    if (CHAVES_VALOR_SONDA.test(k) && valores.length < 20
+      && ((typeof v === 'string' && v.length <= 40) || typeof v === 'number')) {
+      valores.push(`${k}=${typeof v === 'string' ? JSON.stringify(v) : v}`);
+    }
+    return `${k}:${descrever(v, prof)}`;
+  }).join(', ');
+  const estrutura = descrever(raiz, 0);
+  return valores.length ? `${estrutura} | valores: ${valores.join('; ')}` : estrutura;
+}
+
+async function sondarEtiquetasMl(range, UA_ML) {
+  if (process.env.ML_SONDA_ETIQUETAS === '0' || !ML_COOKIE) return;
+  const candidatos = [
+    'general?metric_tab=tags&type=GENERAL',
+    'general?metric_tab=tag&type=GENERAL',
+    'general?metric_tab=tracking_tags&type=GENERAL',
+    'general?metric_tab=labels&type=GENERAL',
+    'general?metric_tab=general&type=TAG',
+    'general?metric_tab=general&type=TAGS',
+    'tags?type=GENERAL&items_per_page=50',
+    'tags/general?type=GENERAL&items_per_page=50',
+    'sales/tags?type=GENERAL&items_per_page=50',
+    'sales/general?type=TAG&items_per_page=50&order_by=ord_date_created&sort=desc',
+    'metrics/tags?type=GENERAL',
+    'tracking-tags?type=GENERAL',
+    'labels?type=GENERAL',
+    'general?metric_tab=general&type=GENERAL',
+  ];
+  const base = 'https://www.mercadolivre.com.br/affiliate-program/api/dashboard/';
+  for (let i = 0; i < candidatos.length; i++) {
+    const cand = candidatos[i];
+    if (i) await new Promise((res) => setTimeout(res, 400));
+    let linha;
+    try {
+      const [caminho, query] = cand.split('?');
+      const qs = new URLSearchParams(query);
+      qs.set('filter_time_range', range);
+      qs.set('page', '1');
+      const r = await req(base + caminho + '?' + qs,
+        { headers: { 'user-agent': UA_ML, accept: 'application/json', cookie: ML_COOKIE } }, 15000);
+      const tipo = r.headers.get('content-type') || '?';
+      linha = `[desempenho] ML sonda etiquetas — ${cand}: status ${r.status}, tipo ${tipo}`;
+      if (/json/i.test(tipo)) {
+        try { linha += ' — ' + resumirEstruturaMl(await r.json()); }
+        catch (e) { linha += ' — JSON invalido'; }
+      }
+    } catch (e) {
+      linha = `[desempenho] ML sonda etiquetas — ${cand}: erro ${e.name === 'AbortError' ? 'timeout 15s' : e.message}`;
+    }
+    console.log(linha.length > 1500 ? linha.slice(0, 1499) + '…' : linha);
+  }
+}
+
 const idMlDoLink = (url) => {
   const s = String(url || '');
   const mu = s.match(/\/up\/(MLBU\d{6,})/i);
@@ -1457,6 +1533,11 @@ async function desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida,
   catch (e) { console.warn('[desempenho] historico ML nao gravou —', e.message); }
 
   logarCamposMl(linhas[0]);
+
+  // Sonda da aba "Etiqueta de rastreamento": so registra no log, nunca derruba
+  // nem altera a coleta.
+  try { await sondarEtiquetasMl(range, UA_ML); }
+  catch (e) { console.warn('[desempenho] ML sonda etiquetas falhou —', e.message); }
 
   // ref -> atribuicao, para traduzir um eventual sub_id de volta ao produto que
   // divulgamos. Enquanto o ML nao devolver origem, o mapa fica sem uso — e de

@@ -53,7 +53,8 @@
         "async function atualizarDesempenho(",
         "function nichoShopee(",
         "function mesclarComissoesNichos(",
-        "const ARQ_NICHOS"
+        "const ARQ_NICHOS",
+        "async function sondarEtiquetasMl("
       ]
     }
   }
