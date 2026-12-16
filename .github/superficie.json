@@ -54,7 +54,7 @@
         "function nichoShopee(",
         "function mesclarComissoesNichos(",
         "const ARQ_NICHOS",
-        "async function sondarEtiquetasMl("
+        "async function coletarEtiquetasMl("
       ]
     }
   }

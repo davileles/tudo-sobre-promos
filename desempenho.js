@@ -105,6 +105,9 @@ function mesclarComissoesNichos(arquivo, coleta, agoraIso, maxDias = NICHOS_DIAS
   for (const [dia, porNicho] of Object.entries(coleta.shopee || {})) {
     (out.dias[dia] = out.dias[dia] || {}).shopee = { porNicho };
   }
+  for (const [dia, ml] of Object.entries(coleta.ml || {})) {
+    (out.dias[dia] = out.dias[dia] || {}).ml = { porEtiqueta: ml?.porEtiqueta || {}, porNicho: ml?.porNicho || {} };
+  }
   const dias = Object.keys(out.dias).sort();
   while (dias.length > maxDias) delete out.dias[dias.shift()];
   out.atualizadoEm = agoraIso;
@@ -1231,80 +1234,66 @@ function logarCamposMl(linha) {
     : '[desempenho] ML: nenhum campo de sub_id/tag no payload — venda indireta segue sem origem');
 }
 
-// ── Sonda: endpoint da aba "Etiqueta de rastreamento" do ML (16/12/2026) ──
-// So leitura. Tenta candidatos de endpoint e registra no log o FORMATO de cada
-// resposta (chaves, tamanhos de lista), nunca o corpo cru nem cabecalhos. Os
-// unicos valores registrados sao de chaves de nome/aba (id, name, tag...), que
-// sao nomes de etiqueta, nao dado pessoal. Desliga com ML_SONDA_ETIQUETAS=0.
-const CHAVES_VALOR_SONDA = /^(id|name|tag|tag_name|label|title|key|metric_tab|type|tab)$/i;
-function resumirEstruturaMl(raiz) {
-  const valores = [];
-  const descrever = (v, prof) => {
-    if (v === null) return 'null';
-    if (Array.isArray(v)) {
-      const pri = v[0];
-      if (pri && typeof pri === 'object' && !Array.isArray(pri) && prof < 3) {
-        return `[${v.length}]{${resumirObj(pri, prof + 1)}}`;
-      }
-      return `[${v.length}]${v.length ? ':' + (Array.isArray(pri) ? 'array' : typeof pri) : ''}`;
-    }
-    if (typeof v === 'object') return prof < 3 ? `{${resumirObj(v, prof + 1)}}` : '{…}';
-    if (typeof v === 'string') return `str(${v.length})`;
-    return typeof v;
-  };
-  const resumirObj = (o, prof) => Object.keys(o).map((k) => {
-    const v = o[k];
-    if (CHAVES_VALOR_SONDA.test(k) && valores.length < 20
-      && ((typeof v === 'string' && v.length <= 40) || typeof v === 'number')) {
-      valores.push(`${k}=${typeof v === 'string' ? JSON.stringify(v) : v}`);
-    }
-    return `${k}:${descrever(v, prof)}`;
-  }).join(', ');
-  const estrutura = descrever(raiz, 0);
-  return valores.length ? `${estrutura} | valores: ${valores.join('; ')}` : estrutura;
-}
+// ── ML por etiqueta de rastreamento (16/12/2026) ─────────────────────────
+// Desde 16/12/2026 a noite o servidor marca o link do ML de cada envio a grupo
+// com uma etiqueta por nicho. O painel de afiliados devolve, por dia, uma linha
+// por etiqueta em dashboard/ganancias?type=LINK: {tag, touchpoints (cliques),
+// quantity (unidades), earnings (R$)}. Campos gravados como os de acumularNicho:
+// cliques, pedidos (no ML = unidades vendidas) e comissao.
+const ETIQUETAS_ML_NICHO = {
+  grupogeral: 'geral', grupobebidas: 'bebidas', grupoferramentas: 'ferramentas', grupobaby: 'babykids',
+};
 
-async function sondarEtiquetasMl(range, UA_ML) {
-  if (process.env.ML_SONDA_ETIQUETAS === '0' || !ML_COOKIE) return;
-  const candidatos = [
-    'general?metric_tab=tags&type=GENERAL',
-    'general?metric_tab=tag&type=GENERAL',
-    'general?metric_tab=tracking_tags&type=GENERAL',
-    'general?metric_tab=labels&type=GENERAL',
-    'general?metric_tab=general&type=TAG',
-    'general?metric_tab=general&type=TAGS',
-    'tags?type=GENERAL&items_per_page=50',
-    'tags/general?type=GENERAL&items_per_page=50',
-    'sales/tags?type=GENERAL&items_per_page=50',
-    'sales/general?type=TAG&items_per_page=50&order_by=ord_date_created&sort=desc',
-    'metrics/tags?type=GENERAL',
-    'tracking-tags?type=GENERAL',
-    'labels?type=GENERAL',
-    'general?metric_tab=general&type=GENERAL',
-  ];
-  const base = 'https://www.mercadolivre.com.br/affiliate-program/api/dashboard/';
-  for (let i = 0; i < candidatos.length; i++) {
-    const cand = candidatos[i];
-    if (i) await new Promise((res) => setTimeout(res, 400));
-    let linha;
-    try {
-      const [caminho, query] = cand.split('?');
-      const qs = new URLSearchParams(query);
-      qs.set('filter_time_range', range);
-      qs.set('page', '1');
-      const r = await req(base + caminho + '?' + qs,
-        { headers: { 'user-agent': UA_ML, accept: 'application/json', cookie: ML_COOKIE } }, 15000);
-      const tipo = r.headers.get('content-type') || '?';
-      linha = `[desempenho] ML sonda etiquetas — ${cand}: status ${r.status}, tipo ${tipo}`;
-      if (/json/i.test(tipo)) {
-        try { linha += ' — ' + resumirEstruturaMl(await r.json()); }
-        catch (e) { linha += ' — JSON invalido'; }
-      }
-    } catch (e) {
-      linha = `[desempenho] ML sonda etiquetas — ${cand}: erro ${e.name === 'AbortError' ? 'timeout 15s' : e.message}`;
+async function coletarEtiquetasMl(dias, UA_ML) {
+  const base = 'https://www.mercadolivre.com.br/affiliate-program/api/dashboard/ganancias?';
+  const proximoDia = (d) => {
+    const x = new Date(`${d}T12:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + 1);
+    return x.toISOString().slice(0, 10);
+  };
+  const out = {};
+  let primeira = true;
+  for (const dia of dias) {
+    const range = `${dia}T00:00:00.000-03:00--${proximoDia(dia)}T00:00:00.000-03:00`;
+    const itens = [];
+    for (let pagina = 1; pagina <= 10; pagina++) {
+      if (!primeira) await new Promise((res) => setTimeout(res, 400));
+      primeira = false;
+      const qs = new URLSearchParams({
+        filter_time_range: range, items_per_page: '50', order_by: 'touchpoints',
+        page: String(pagina), sort: 'desc', type: 'LINK',
+      });
+      const r = await req(base + qs,
+        { headers: { 'user-agent': UA_ML, accept: 'application/json', cookie: ML_COOKIE } }, 20000);
+      if (r.status === 401 || r.status === 403) throw new Error('sessão expirada — renove ML_COOKIE');
+      if (!r.ok) throw new Error(`ganancias: status ${r.status}`);
+      const j = await r.json();
+      const lote = Array.isArray(j.item_list) ? j.item_list : [];
+      itens.push(...lote);
+      if (!lote.length || itens.length >= (Number(j.total_results) || 0)) break;
     }
-    console.log(linha.length > 1500 ? linha.slice(0, 1499) + '…' : linha);
+    const porEtiqueta = {};
+    const porNicho = {};
+    for (const it of itens) {
+      const tag = String(it?.tag || '').trim().toLowerCase();
+      if (!tag) continue;
+      const reg = {
+        cliques: Math.round(Number(it.touchpoints ?? it.clicks) || 0),
+        pedidos: Math.round(Number(it.quantity) || 0),
+        comissao: Number(it.earnings) || 0,
+      };
+      if (!(reg.cliques > 0 || reg.pedidos > 0 || reg.comissao > 0)) continue;
+      for (const [acc, chave] of [[porEtiqueta, tag], [porNicho, ETIQUETAS_ML_NICHO[tag]]]) {
+        if (!chave) continue;
+        const a = acc[chave] || (acc[chave] = { cliques: 0, pedidos: 0, comissao: 0 });
+        a.cliques += reg.cliques;
+        a.pedidos += reg.pedidos;
+        a.comissao = Math.round((a.comissao + reg.comissao) * 100) / 100;
+      }
+    }
+    out[dia] = { porEtiqueta, porNicho };
   }
+  return out;
 }
 
 const idMlDoLink = (url) => {
@@ -1487,7 +1476,7 @@ async function historicoAmazon(ctx, dias, categoriaDe) {
   await acumularHistorico('Amazon', registros, cobertos);
 }
 
-async function desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta) {
+async function desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos = null) {
   if (!ML_COOKIE) {
     console.log('[desempenho] ML_COOKIE ausente — Mercado Livre ignorado');
     return 0;
@@ -1534,10 +1523,13 @@ async function desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida,
 
   logarCamposMl(linhas[0]);
 
-  // Sonda da aba "Etiqueta de rastreamento": so registra no log, nunca derruba
-  // nem altera a coleta.
-  try { await sondarEtiquetasMl(range, UA_ML); }
-  catch (e) { console.warn('[desempenho] ML sonda etiquetas falhou —', e.message); }
+  // Comissao por etiqueta do grupo (tsp/comissoes-nichos.json): enriquecimento,
+  // nunca derruba nem altera a coleta. So entra em nichos.ml com todos os dias
+  // lidos; falha nao apaga o bloco ml de dia nenhum.
+  if (nichos) {
+    try { Object.assign(nichos.ml, await coletarEtiquetasMl(dias, UA_ML)); }
+    catch (e) { console.warn('[desempenho] ML por etiqueta falhou —', e.message); }
+  }
 
   // ref -> atribuicao, para traduzir um eventual sub_id de volta ao produto que
   // divulgamos. Enquanto o ML nao devolver origem, o mapa fica sem uso — e de
@@ -1914,8 +1906,9 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
   };
 
   // Cada loja é isolada: falha em uma não derruba a outra nem a coleta principal.
-  // nichos: comissao por tag (Amazon) e por nicho do sub_id (Shopee), por dia.
-  const nichos = { amazon: {}, shopee: {} };
+  // nichos: comissao por tag (Amazon), por nicho do sub_id (Shopee) e por
+  // etiqueta do grupo (ML), por dia. Gravado depois do ML.
+  const nichos = { amazon: {}, shopee: {}, ml: {} };
   let mudou = 0;
   try {
     mudou += await desempenhoShopee(janela, inicioDoDia, fimDoDia, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos);
@@ -1927,8 +1920,19 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
   } catch (e) {
     console.warn('[desempenho] Amazon falhou:', e.message);
   }
+  try {
+    mudou += await desempenhoAwin(janela, atribuicoes, registrar);
+  } catch (e) {
+    console.warn('[desempenho] Awin falhou:', e.message);
+  }
+  try {
+    mudou += await desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta, nichos);
+  } catch (e) {
+    console.warn('[desempenho] Mercado Livre falhou:', e.message);
+  }
   // Arquivo proprio e try proprio: nunca derruba a coleta.
-  const diasNichos = new Set([...Object.keys(nichos.amazon), ...Object.keys(nichos.shopee)]);
+  const diasNichos = new Set([...Object.keys(nichos.amazon), ...Object.keys(nichos.shopee),
+    ...Object.keys(nichos.ml)]);
   if (diasNichos.size) {
     try {
       const { dados: antNichos } = await lerJson(ARQ_NICHOS, { dias: {} });
@@ -1936,20 +1940,11 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
       await gravarJson(ARQ_NICHOS, novoNichos,
         `chore: comissao por nicho (${diasNichos.size} dia(s))`);
       console.log(`[desempenho] comissao por nicho: ${diasNichos.size} dia(s) — `
-        + `Amazon ${Object.keys(nichos.amazon).length}, Shopee ${Object.keys(nichos.shopee).length}`);
+        + `Amazon ${Object.keys(nichos.amazon).length}, Shopee ${Object.keys(nichos.shopee).length}, `
+        + `ML ${Object.keys(nichos.ml).length}`);
     } catch (e) {
       console.warn('[desempenho] comissao por nicho nao gravou —', e.message);
     }
-  }
-  try {
-    mudou += await desempenhoAwin(janela, atribuicoes, registrar);
-  } catch (e) {
-    console.warn('[desempenho] Awin falhou:', e.message);
-  }
-  try {
-    mudou += await desempenhoMl(janela, atribuicoes, registrar, coletarNaoAtribuida, marcarColeta);
-  } catch (e) {
-    console.warn('[desempenho] Mercado Livre falhou:', e.message);
   }
 
   // Arquivo proprio: e uma leitura de mercado, nao desempenho dos disparos —
@@ -2032,4 +2027,4 @@ async function atualizarDesempenho(janela, inicioDoDia, fimDoDia) {
   console.log(`[desempenho] gravado — ${mudou} registro(s)`);
 }
 
-module.exports = { atualizarDesempenho, nichoShopee, refShopee, acumularNicho, mesclarComissoesNichos };
+module.exports = { atualizarDesempenho, nichoShopee, refShopee, acumularNicho, mesclarComissoesNichos, coletarEtiquetasMl };
