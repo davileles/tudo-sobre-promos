@@ -75,7 +75,8 @@ function refShopee(bruto) {
 // Arquivo proprio tsp/comissoes-nichos.json, 120 dias, dia reescrito inteiro.
 const ARQ_NICHOS = process.env.ARQUIVO_COMISSOES_NICHOS || 'tsp/comissoes-nichos.json';
 const NICHOS_DIAS = 120;
-const SLUGS_NICHO = ['babykids', 'bebidas', 'cupons', 'ferramentas', 'geral'];
+// cafe desde 18/12/2026 (grupo de cafe, sub_id 'ncafe').
+const SLUGS_NICHO = ['babykids', 'bebidas', 'cafe', 'cupons', 'ferramentas', 'geral'];
 
 function nichoShopee(bruto) {
   let seg = '';
@@ -1257,6 +1258,7 @@ function logarCamposMl(linha) {
 // cliques, pedidos (no ML = unidades vendidas) e comissao.
 const ETIQUETAS_ML_NICHO = {
   grupogeral: 'geral', grupobebidas: 'bebidas', grupoferramentas: 'ferramentas', grupobaby: 'babykids',
+  grupocafes: 'cafe',   // desde 18/12/2026
 };
 
 async function coletarEtiquetasMl(dias, UA_ML) {
