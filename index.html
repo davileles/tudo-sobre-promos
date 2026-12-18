@@ -8206,9 +8206,11 @@ function lstRemoverFracosLinhas(){
 function lstResumoComparativo(){
   var n = { melhor:0, igual:0, pior:0, inedito:0, indisponivel:0, semLeitura:0 };
   var nl = { imperdivel:0, boa:0, comum:0, falsa:0, semBase:0 };
+  var ruins = 0;
   LST_SEL.forEach(function(p){
     var c = LST_COMP[p.asin];
     if (!c) return;
+    if (lstCompRuim(c)) ruins++;
     if (c.atual && c.atual.semLeitura && c.atual.disponivel !== false) { n.semLeitura++; return; }
     if (lstCompIndisponivel(c)) { n.indisponivel++; return; }
     if (n[c.veredito] != null) n[c.veredito]++;
@@ -8216,6 +8218,9 @@ function lstResumoComparativo(){
     if (cl === 'imperdivel' || cl === 'boa' || cl === 'comum' || cl === 'falsa') nl[cl]++;
     else if (c.linhas) nl.semBase++;
   });
+  var todosHtml = ruins
+    ? '<div style="margin-top:6px"><button class="btn btn-rej btn-sm" style="margin-top:0" onclick="lstRemoverTodosRuins()">Remover todos: 🔴, ⛔ e comuns/falsas (' + ruins + ')</button></div>'
+    : '';
   var pl = [];
   if (nl.imperdivel) pl.push('🔥 ' + nl.imperdivel + ' imperdível(is)');
   if (nl.boa)        pl.push('✅ ' + nl.boa + ' boa(s)');
@@ -8236,12 +8241,12 @@ function lstResumoComparativo(){
   if (n.inedito) partes.push('🆕 ' + n.inedito + ' inédito(s)');
   if (n.indisponivel) partes.push('⛔ ' + n.indisponivel + ' indisponível(is)');
   if (n.semLeitura) partes.push('⚠️ ' + n.semLeitura + ' sem leitura confirmada');
-  if (!partes.length) return linhasHtml;
+  if (!partes.length) return linhasHtml + todosHtml;
   return '<div style="font-size:11px;margin-top:6px;color:var(--muted2);display:flex;flex-wrap:wrap;gap:8px;align-items:center">'
     + '<span>Contra o último envio: ' + partes.join(' · ') + '</span>'
     + (n.pior ? '<button class="btn btn-rej btn-sm" style="margin-top:0" onclick="lstRemoverPiores()">Remover os 🔴 (' + n.pior + ')</button>' : '')
     + ((n.indisponivel + n.semLeitura) ? '<button class="btn btn-rej btn-sm" style="margin-top:0" onclick="lstRemoverIndisponiveis()">Remover os ⛔' + (n.semLeitura ? '/⚠️' : '') + ' (' + (n.indisponivel + n.semLeitura) + ')</button>' : '')
-    + '</div>' + linhasHtml;
+    + '</div>' + linhasHtml + todosHtml;
 }
 
 // Produto que a loja nao esta vendendo agora (monitor leu a pagina sem preco)
@@ -8264,6 +8269,20 @@ function lstRemoverPiores(){
   if (!piores.length) return;
   if (!confirm('Remover ' + piores.length + ' produto(s) mais caro(s) que no último envio?')) return;
   var fora = {}; piores.forEach(function(p){ fora[p.asin] = true; });
+  LST_SEL = LST_SEL.filter(function(p){ return !fora[p.asin]; });
+  renderLstSel();
+}
+
+// Uniao dos tres criterios de limpeza da lista: mais caro que no ultimo envio,
+// indisponivel/sem leitura e preco comum ou falso desconto.
+function lstCompRuim(c){
+  return !!(c && (c.veredito === 'pior' || lstCompIndisponivel(c) || lstCompFracoNasLinhas(c)));
+}
+function lstRemoverTodosRuins(){
+  var fora = {}, qtd = 0;
+  LST_SEL.forEach(function(p){ if (lstCompRuim(LST_COMP[p.asin])) { fora[p.asin] = true; qtd++; } });
+  if (!qtd) return;
+  if (!confirm('Remover ' + qtd + ' produto(s): mais caros que no último envio, indisponíveis ou sem leitura, e com preço comum ou falso desconto?')) return;
   LST_SEL = LST_SEL.filter(function(p){ return !fora[p.asin]; });
   renderLstSel();
 }
