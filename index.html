@@ -3641,7 +3641,9 @@ body.travado > *:not(#login-screen){display:none !important}
       padrão acima continua valendo. É o que faz uma oferta de bebida sair no grupo geral convidando para o grupo
       exclusivo de bebidas, e sair <b>sem</b> esse convite dentro do próprio grupo de bebidas.<br>
       Vale a <b>primeira regra que casar</b>. Sem nenhuma regra aplicável, a mensagem sai exatamente como hoje.
-      Regra por categoria só entra quando o classificador <b>confirma</b> a categoria do produto.
+      Regra por categoria só entra quando o classificador <b>confirma</b> a categoria do produto — exceto
+      <b>No grupo do nicho, qualquer produto</b>: vale em todo envio ao grupo do nicho marcado, seja qual for o produto
+      (ex.: grupo de café, onde o café sai classificado como bebida). Nesse modo marque ao menos uma categoria e deixe a regra no topo.
     </div>
     <div id="rod-lista"></div>
     <button class="btn btn-copy btn-sm" onclick="rodAdd()">+ Nova regra de rodapé</button>
@@ -11626,7 +11628,8 @@ var ROD_TIPOS   = [['oferta','Oferta'],['cupom','Cupom'],['manual','Mensagem man
 var ROD_ESCOPOS = [
   ['fora-da-trilha','Só nos grupos que NÃO são do nicho'],
   ['todos',         'Em todos os grupos de destino'],
-  ['so-trilha',     'Só dentro do grupo do nicho']
+  ['so-trilha',     'Só dentro do grupo do nicho'],
+  ['grupo-do-nicho','No grupo do nicho, qualquer produto']
 ];
 
 // Abertura da aba Templates: os rodapes precisam da config (textos e regras) e
