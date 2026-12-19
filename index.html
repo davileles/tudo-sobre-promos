@@ -12,6 +12,7 @@ html.visao-operador #grp-resultados,
 html.visao-operador #tab-comissao,
 html.visao-operador #tab-trafego,
 html.visao-operador #tab-anuncios,
+html.visao-operador #tab-conteudo,
 html.visao-operador #tab-notas,
 html.visao-operador #tab-ltv { display: none !important; }
 #ltv-bloco .ltv-tab{width:100%;border-collapse:collapse;font-size:12px}
@@ -1306,6 +1307,7 @@ body.travado > *:not(#login-screen){display:none !important}
   <button class="main-tab" id="tab-oferta" onclick="switchTab('oferta')">🛍️ Criar oferta</button>
   <button class="main-tab" id="tab-livre" onclick="switchTab('livre')">📢 Mensagem livre</button>
   <button class="main-tab" id="tab-disparos" onclick="switchTab('disparos')">🚀 Disparos</button>
+  <button class="main-tab" id="tab-conteudo" onclick="switchTab('conteudo')">📅 Conteúdo 10x</button>
   <button class="main-tab" id="tab-vitrine" onclick="switchTab('vitrine')">🏬 Produtos</button>
   <button class="main-tab" id="tab-monprecos" onclick="switchTab('monprecos')">📉 Monitor de preços<span class="tab-badge" id="monprecos-badge" style="display:none">0</span></button>
   <button class="main-tab" id="tab-avisos" onclick="switchTab('avisos')">🔔 Avisos de preço</button>
@@ -3155,6 +3157,9 @@ body.travado > *:not(#login-screen){display:none !important}
   <div id="lk-lista"></div>
 </div>
 
+<!-- ════════ CONTEÚDO 10x (tela servida pelo proxy: painel-cdv/conteudo-ui.js, a mesma do Gestor CDV) ════════ -->
+<div class="panel" id="panel-conteudo"><div id="conteudo-raiz"></div></div>
+
 <!-- ════════ ANÚNCIOS DA META (tela servida pelo proxy: painel-cdv/anuncios-ui.js) ════════ -->
 <div class="panel" id="panel-anuncios"><div id="anuncios-raiz"></div></div>
 
@@ -4047,7 +4052,41 @@ function anunciosAbrir() {
   document.head.appendChild(s);
 }
 
-var TABS = ['hoje','alertas','filaenvio','agend','enviadas','aprov','divulg','cupom','oferta','livre','disparos','vitrine','monprecos','avisos','cupons','templates','grupos','dist','admgrupos','saude','notaof','conexao','comissao','trafego','anuncios','descobertas','rastreio','cliques','notas','config'];
+// Conteúdo 10x do @ticapromos (desde 19/12/2026): a tela é servida pelo proxy e é a mesma do
+// Gestor CDV (painel-cdv/conteudo-ui.js) — uma implementação só; aqui vai só a configuração do
+// perfil tica (dados em conteudo-tica/ no repo privado). O X-TSP-Token vai pelo wrapper de fetch.
+var C10_CONFIG = {
+  perfil: 'tica',
+  titulo: 'Conteúdo 10x · @ticapromos',
+  frentes: ['Bebê', 'Bebidas', 'Café', 'Ferramentas', 'Geral'],
+  cores: { 'Bebê': '#c2577f', 'Bebidas': '#7d5bc6', 'Café': '#9a6233', 'Ferramentas': '#2f78c4', 'Geral': '#D93636' },
+  frentePadrao: 'Geral',
+  diasFeed: [1, 2, 3, 4, 5],   // segunda a sexta
+  modos: ['feed'],             // sem stories: os do Tica seguem no calendário do @davileles
+  modoPadrao: 'feed',
+  vistas: ['calendario', 'producao', 'ideias'],
+  importar: false,
+  libImagem: 'vendor/modern-screenshot.js'
+};
+function c10Abrir() {
+  var el = document.getElementById('conteudo-raiz');
+  if (!el) return;
+  var abrir = function() { window.Conteudo10x.abrir(el, Object.assign({ proxy: DIST_PROXY }, C10_CONFIG)); };
+  if (window.Conteudo10x) { abrir(); return; }
+  if (document.getElementById('conteudo-script')) return;
+  el.textContent = 'Carregando…';
+  var s = document.createElement('script');
+  s.id = 'conteudo-script';
+  s.src = DIST_PROXY + '/redes/ui.js';
+  s.onload = abrir;
+  s.onerror = function() {
+    s.remove();
+    el.innerHTML = 'Não consegui carregar a tela do Conteúdo 10x do servidor. <button class="btn" onclick="c10Abrir()">Tentar de novo</button>';
+  };
+  document.head.appendChild(s);
+}
+
+var TABS = ['hoje','alertas','filaenvio','agend','enviadas','aprov','divulg','cupom','oferta','livre','disparos','conteudo','vitrine','monprecos','avisos','cupons','templates','grupos','dist','admgrupos','saude','notaof','conexao','comissao','trafego','anuncios','descobertas','rastreio','cliques','notas','config'];
 function switchTab(name) {
   if (name === 'oferta' && quandoSel('o') === 'janela') carregarJanelaDisparos('o', false);
   if (name === 'cupom' && quandoSel('c') === 'janela') carregarJanelaDisparos('c', false);
@@ -4112,6 +4151,7 @@ function switchTab(name) {
   if (name === 'monprecos') mpCarregar();
   if (name === 'avisos') avCarregar();
   if (name === 'anuncios') anunciosAbrir();
+  if (name === 'conteudo') c10Abrir();
   if (name === 'notas') { nfsAbrir(); ns2Carregar(); }
   if (name === 'templates') { carregarTemplates(); rodAbrir(); }
   if (name === 'config') { cfgAbrir(); carregarJanelaCupom(); }
@@ -4140,7 +4180,7 @@ function switchTab(name) {
    sozinha a partir deste mapa. */
 var SECOES = [
   { id: 'hoje',       label: 'Hoje',       abas: ['hoje','alertas'] },
-  { id: 'publicar',   label: 'Publicar',   abas: ['aprov','filaenvio','agend','enviadas','divulg','cupom','oferta','disparos','livre'] },
+  { id: 'publicar',   label: 'Publicar',   abas: ['aprov','filaenvio','agend','enviadas','divulg','cupom','oferta','disparos','livre','conteudo'] },
   // id 'produtos' mantido (aba lembrada e badges); o rotulo e Catalogo:
   // material de trabalho — produtos, cupons e o que alimenta a base
   { id: 'produtos',   label: 'Catálogo',   abas: ['vitrine','cupons','monprecos','avisos','descobertas'] },
@@ -4153,7 +4193,7 @@ var SECOES = [
 var ROTULO_ABA = {
   hoje: 'Hoje', alertas: 'Alertas', filaenvio: 'Fila', agend: 'Agendados', enviadas: 'Enviadas', aprov: 'Aprovação',
   divulg: 'Divulgações', cupom: 'Criar cupom', oferta: 'Criar oferta',
-  livre: 'Mensagem livre', disparos: 'Disparos de produtos', vitrine: 'Produtos', monprecos: 'Monitor de preços', avisos: 'Avisos de preço',
+  livre: 'Mensagem livre', disparos: 'Disparos de produtos', conteudo: 'Conteúdo 10x', vitrine: 'Produtos', monprecos: 'Monitor de preços', avisos: 'Avisos de preço',
   cupons: 'Cupons', templates: 'Templates', comissao: 'Comissão',
   rastreio: 'Rastreio de links', cliques: 'Cliques dos links', descobertas: 'Descobertas', trafego: 'Tráfego e LTV', anuncios: 'Anúncios', notas: 'Notas Fiscais', ltv: 'LTV dos membros',
   grupos: 'Trilhas', dist: 'Distribuidor', admgrupos: 'Administrar', saude: 'Saúde dos grupos', notaof: 'Nota das ofertas', conexao: 'Conexão e turnos', config: 'Automação e geral'
@@ -4202,6 +4242,12 @@ function pintarBadgesSecao() {
   });
 }
 
+// Abas só da operação principal dentro de uma seção que o operador vê (Publicar):
+// a regra de CSS esconde o botão legado, mas a faixa de sub-abas e o ⌘K saem do SECOES.
+var ABAS_SO_PRINCIPAL = ['conteudo'];
+function abaSoDaPrincipal(aba) {
+  return ABAS_SO_PRINCIPAL.indexOf(aba) >= 0 && document.documentElement.classList.contains('visao-operador');
+}
 function pintarSubTabs(abaAtiva) {
   var sec = SECOES.filter(function (s) { return s.id === SECAO_ATUAL; })[0];
   var faixa = document.getElementById('sub-tabs');
@@ -4215,6 +4261,7 @@ function pintarSubTabs(abaAtiva) {
     var btn = document.getElementById('tab-' + a);
     // aba escondida para este operador continua escondida aqui
     if (btn && btn.dataset && btn.dataset.oculta === '1') return '';
+    if (abaSoDaPrincipal(a)) return '';
     var n = badgeDaAba(a);
     return '<button class="sub-tab' + (a === abaAtiva ? ' active' : '') + '" '
       + 'id="sub-' + a + '" onclick="switchTab(\'' + a + '\')">' + (ROTULO_ABA[a] || a)
@@ -4497,6 +4544,7 @@ function ckIndexar() {
   CK_ITENS = [];
   SECOES.forEach(function (s) {
     s.abas.forEach(function (a) {
+      if (abaSoDaPrincipal(a)) return;
       CK_ITENS.push({ id: a, rot: ROTULO_ABA[a] || a, sec: s.label });
     });
   });
@@ -4509,6 +4557,7 @@ function ckIndexar() {
     cupom: 'criar cupom novo codigo desconto',
     oferta: 'criar oferta produto promocao',
     livre: 'mensagem livre texto aviso recado',
+    conteudo: 'conteudo 10x instagram feed calendario ideias carrossel reels posts',
     vitrine: 'vitrine base produtos disparos asin catalogo',
     monprecos: 'monitor precos queda alerta preco cotas semeadura epc',
     avisos: 'avisos preco clientes whatsapp privado pedido desejo alvo',
@@ -10975,7 +11024,7 @@ function aplicarVisaoOperador(t) {
   document.documentElement.classList.toggle('visao-operador', operador);
   try { localStorage.setItem('tsp-visao', operador ? t.id : 'tsp'); } catch (e) {}
   if (!operador) return;
-  ['panel-comissao', 'panel-trafego', 'panel-anuncios'].forEach(function (id) {
+  ['panel-comissao', 'panel-trafego', 'panel-anuncios', 'panel-conteudo'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el && el.classList.contains('active')) switchTab('filaenvio');
   });
