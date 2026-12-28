@@ -4,7 +4,7 @@
 // loja. O envio so acontece com confirmacao explicita — mensagem em grupo nao
 // tem desfazer.
 
-const SERVIDOR = 'https://baileys-server-production-ebfe.up.railway.app';
+// SERVIDOR e chamarServidor() (com o token da extensão) vêm de servidor.js.
 const params = new URLSearchParams(location.search);
 const LINHA = params.get('linha') || '';
 
@@ -16,6 +16,9 @@ const estado = (txt, tipo) => {
   $('estado').textContent = txt;
   $('estado').className = 'send-ok' + (tipo === 'err' ? ' send-err' : tipo === 'ok' ? '' : ' neutro');
 };
+
+// Falta de token ou token recusado: a mensagem já diz o que fazer, sem prefixo.
+const textoErro = (prefixo, e) => e.credencial ? e.message : prefixo + e.message;
 
 // "Aliexpress BR & LATAM" e "Aliexpress" precisam bater; a base de cupons e o
 // cadastro nomeiam a mesma loja de formas diferentes.
@@ -41,7 +44,7 @@ function descreveCupom(c) {
 async function cadastrar() {
   if (!LINHA) { estado('Nada recebido para cadastrar.', 'err'); return; }
   try {
-    const r = await fetch(SERVIDOR + '/vitrine', {
+    const r = await chamarServidor('/vitrine', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ texto: LINHA }),
     });
@@ -71,7 +74,8 @@ async function cadastrar() {
     carregarCupons(salvo.loja);
     carregarPrevia();
   } catch (e) {
-    estado('Erro ao cadastrar: ' + e.message, 'err');
+    if (e.credencial) $('nome').textContent = 'Não deu para cadastrar';
+    estado(textoErro('Erro ao cadastrar: ', e), 'err');
   }
 }
 
@@ -80,7 +84,7 @@ async function carregarCupons(loja) {
   const sel = $('cupom');
   sel.innerHTML = '<option value="">carregando…</option>';
   try {
-    const r = await fetch(SERVIDOR + '/cupons/base?t=' + Date.now(), { cache: 'no-cache' });
+    const r = await chamarServidor('/cupons/base?t=' + Date.now(), { cache: 'no-cache' });
     const d = await r.json();
     const agora = Date.now();
     const chave = chaveLoja(loja);
@@ -118,7 +122,7 @@ async function carregarCupons(loja) {
       + (nRes ? ' ' + nRes + ' restrito(s) 🎯 — confira se este produto está na seleção.' : '');
   } catch (e) {
     sel.innerHTML = '<option value="">falha ao carregar</option>';
-    $('hintCupom').textContent = 'Não deu para ler a base de cupons: ' + e.message;
+    $('hintCupom').textContent = textoErro('Não deu para ler a base de cupons: ', e);
   }
 }
 
@@ -216,7 +220,7 @@ async function carregarPrevia() {
   if (editado() && !confirm('Atualizar a prévia descarta o que você editou no texto. Continuar?')) return;
   $('hintPrevia').textContent = 'Montando a prévia…';
   try {
-    const r = await fetch(SERVIDOR + '/listas/disparo-unico/previa', {
+    const r = await chamarServidor('/listas/disparo-unico/previa', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ asin: ITEM.asin, cupomModo: modo, cupomCodigo: codigo,
                              ajustes: ORIG ? ajustesOferta() : null }),
@@ -249,7 +253,7 @@ async function carregarPrevia() {
       + (d.avisoCupom ? ' · ⚠️ ' + d.avisoCupom : '');
   } catch (e) {
     if (seq !== PREVIA_SEQ) return;
-    $('hintPrevia').textContent = 'Não deu para montar a prévia: ' + e.message;
+    $('hintPrevia').textContent = textoErro('Não deu para montar a prévia: ', e);
   }
 }
 
@@ -311,7 +315,7 @@ $('disparar').addEventListener('click', async () => {
   $('disparar').disabled = true;
   estado('Abrindo a fila…');
   try {
-    const r = await fetch(SERVIDOR + '/listas/disparo-unico', {
+    const r = await chamarServidor('/listas/disparo-unico', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         produtos: [ITEM.asin],
@@ -334,7 +338,7 @@ $('disparar').addEventListener('click', async () => {
     if (LISTA_ID) $('cancelar').classList.remove('some');
   } catch (e) {
     $('disparar').disabled = false;
-    estado('Erro: ' + e.message, 'err');
+    estado(textoErro('Erro: ', e), 'err');
   }
 });
 
@@ -342,12 +346,12 @@ $('disparar').addEventListener('click', async () => {
 $('cancelar').addEventListener('click', async () => {
   if (!LISTA_ID) return;
   try {
-    const r = await fetch(SERVIDOR + '/listas/' + LISTA_ID + '/cancelar', { method: 'POST' });
+    const r = await chamarServidor('/listas/' + LISTA_ID + '/cancelar', { method: 'POST' });
     const d = await r.json();
     estado(d.ok ? '✓ Cancelado o que ainda não tinha saído.' : 'Não deu para cancelar: ' + (d.erro || ''),
            d.ok ? 'ok' : 'err');
     $('cancelar').classList.add('some');
-  } catch (e) { estado('Erro ao cancelar: ' + e.message, 'err'); }
+  } catch (e) { estado(textoErro('Erro ao cancelar: ', e), 'err'); }
 });
 
 $('sair').addEventListener('click', () => window.close());
@@ -355,8 +359,11 @@ $('sair').addEventListener('click', () => window.close());
 $('remover').addEventListener('click', async () => {
   if (!ITEM) { window.close(); return; }
   if (!confirm('Remover "' + (ITEM.nome || ITEM.asin) + '" da base da vitrine?')) return;
-  try { await fetch(SERVIDOR + '/vitrine/' + encodeURIComponent(ITEM.asin), { method: 'DELETE' }); }
-  catch (_) { /* fechar mesmo assim: o item fica na base e some pelo painel */ }
+  try { await chamarServidor('/vitrine/' + encodeURIComponent(ITEM.asin), { method: 'DELETE' }); }
+  catch (e) {
+    if (e.credencial) { estado(e.message, 'err'); return; }
+    /* demais falhas: fechar mesmo assim, o item fica na base e some pelo painel */
+  }
   window.close();
 });
 

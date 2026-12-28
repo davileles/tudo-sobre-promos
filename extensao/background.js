@@ -3,6 +3,8 @@
 // continua sendo feito por voce no painel, com a lista inteira na mao, onde
 // escolhe cupom e modo de disparo. A extensao so evita o copia-e-cola.
 
+// Endereco do servidor e chamada com o token da extensao (chamarServidor).
+importScripts('servidor.js');
 // Insercao de cupons na conta do ML (fila do servidor, execucao aqui no Chrome).
 importScripts('cupons-ml.js');
 // Leitura de pagina de produto do ML pelo Chrome do operador (fila do servidor, fetch aqui, sem aba).
@@ -39,7 +41,6 @@ async function pintarBadge(n) {
 // anunciantes da conta Awin. Sem esta checagem o link entra na fila e so e
 // recusado la na frente, no cadastro — depois de voce ja ter varrido a loja
 // inteira. Melhor descobrir no clique.
-const SERVIDOR = 'https://baileys-server-production-ebfe.up.railway.app';
 const TTL_LOJAS = 24 * 60 * 60 * 1000;   // a lista Awin muda raramente
 
 const NATIVAS = [
@@ -60,7 +61,7 @@ async function dominiosAwin() {
   const s = await chrome.storage.local.get({ awin: null, awinEm: 0 });
   if (Array.isArray(s.awin) && Date.now() - s.awinEm < TTL_LOJAS) return s.awin;
   try {
-    const r = await fetch(SERVIDOR + '/awin/programas', { signal: AbortSignal.timeout(12000) });
+    const r = await chamarServidor('/awin/programas', { signal: AbortSignal.timeout(12000) });
     const d = await r.json();
     const doms = new Set();
     for (const p of (d.programas || [])) {

@@ -22,6 +22,11 @@ por cima e clique em ↻ **Atualizar** no cartão da extensão em
 `chrome://extensions`. O rodapé do popup mostra a versão carregada; se ela não
 bater com a do `manifest.json` no repositório, a pasta está velha.
 
+**2.16.2 (28/12/2026):** a janela de disparo e a lista de lojas da Awin também
+mandam o token da extensão (`X-Extensao-Token`, `servidor.js`), porque o servidor
+deixou de aceitar chamada sem credencial. O token é o mesmo dos cupons do ML,
+salvo no popup; sem ele a janela mostra "Informe o token da extensão nas opções".
+
 ## Fluxo
 
 1. **Navegando:** botão direito num produto → *Guardar para a Vitrine TSP*.

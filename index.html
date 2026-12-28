@@ -34,6 +34,77 @@ try {
   if (_v && _v !== 'tsp') document.documentElement.classList.add('visao-operador');
 } catch (e) {}
 </script>
+<script>
+/* ══════ SERVIDORES E CREDENCIAL ══════
+   Fica no <head>, antes de qualquer outro script: o servidor do WhatsApp recusa
+   (401) chamada sem credencial, entao o wrapper de fetch precisa existir antes
+   da primeira chamada. Só depende do localStorage. */
+var SERVER     = 'https://baileys-server-production-ebfe.up.railway.app';
+var DIST_PROXY = 'https://cdv-proxy-production.up.railway.app';
+
+function tokenOperadorTsp() {
+  try {
+    var s = JSON.parse(localStorage.getItem('tsp_auth') || 'null');   // = AUTH_KEY
+    return (s && s.token) || null;
+  } catch (e) { return null; }
+}
+// Para páginas abertas em ABA PRÓPRIA (QR, PDF, XML): header não vai, então o
+// token segue na query — o servidor aceita ?tsp_token= exatamente para isso.
+function urlComToken(url) {
+  var tk = tokenOperadorTsp();
+  if (!tk) return url;
+  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'tsp_token=' + encodeURIComponent(tk);
+}
+function painelAberto() { return !!document.body && !document.body.classList.contains('travado'); }
+// Painel aberto E com token: condição para qualquer chamada automática.
+function sessaoAtiva() { return painelAberto() && !!tokenOperadorTsp(); }
+
+// Sessão recusada pelo servidor: apaga e volta ao login. Antes de o painel abrir
+// (carga da página), sairDaConta só deixa o aviso na tela de login.
+function sessaoExpirou() {
+  try { localStorage.removeItem('tsp_auth'); } catch (e) {}
+  if (typeof sairDaConta === 'function') sairDaConta('Sua sessão expirou. Entre de novo.');
+}
+
+/* Toda chamada ao baileys-server e ao proxy leva o token da sessão: é ele que
+   diz QUAL operador está falando. */
+(function () {
+  var _fetch = window.fetch;
+  function ehNosso(url) {
+    return [SERVER, DIST_PROXY].some(function (b) {
+      return url.indexOf(b) === 0 && /^([\/?#]|$)/.test(url.slice(b.length));
+    });
+  }
+  window.fetch = function (entrada, opts) {
+    var tk = null, doServidor = false;
+    try {
+      var req = entrada instanceof Request ? entrada : null;
+      doServidor = (req ? req.url : String(entrada)).indexOf(SERVER) === 0;
+      if (ehNosso(req ? req.url : String(entrada))) {
+        tk = tokenOperadorTsp();
+        if (tk) {
+          // Aceita headers como objeto, lista ou Headers; os do Request só valem
+          // quando a chamada não traz os próprios (regra do fetch).
+          var h = new Headers((opts && opts.headers) || (req ? req.headers : undefined));
+          h.set('X-TSP-Token', tk);
+          opts = Object.assign({}, opts, { headers: h });
+        }
+      }
+    } catch (e) { tk = null; }
+    var p = _fetch.call(window, entrada, opts);
+    if (!tk) return p;
+    return p.then(function (r) {
+      // Só derruba a sessão que levou o 401: de várias chamadas juntas, a primeira
+      // apaga o token e as outras (ou uma resposta atrasada depois de um login
+      // novo) já não batem com o que está guardado.
+      // Só o 401 do servidor do WhatsApp fala da sessão: no proxy, 401 também é
+      // rota que pede outra credencial, e não pode derrubar o login.
+      if (r.status === 401 && doServidor && tokenOperadorTsp() === tk) sessaoExpirou();
+      return r;
+    });
+  };
+})();
+</script>
 <link rel="icon" href="favicon.ico" sizes="any"/>
 <link rel="apple-touch-icon" href="apple-touch-icon.png"/>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"/>
@@ -3991,7 +4062,7 @@ body.travado > *:not(#login-screen){display:none !important}
 </div>
 
 <script>
-var SERVER = 'https://baileys-server-production-ebfe.up.railway.app';
+// SERVER, DIST_PROXY e o wrapper de fetch ficam no <head>.
 var wsConectado = false;
 
 /* ══════ TEMA ══════ */
@@ -5461,7 +5532,6 @@ function dvTabelaLojas(regs){
 /* ══════ DISTRIBUIDOR DE GRUPOS ══════ */
 // Links /g/<slug> que revezam entre varios grupos. A contagem de membros vem do
 // proxy, que a busca no Baileys — aqui e so leitura e edicao.
-var DIST_PROXY = 'https://cdv-proxy-production.up.railway.app';
 // Base publica dos links — quem manda e o proxy (GG_HOSTS), nao o front.
 var DIST_BASE  = DIST_PROXY + '/g/';
 var DIST_CACHE = [];
@@ -11048,7 +11118,7 @@ function cfgCarregarServidor() {
     })
     .catch(function(){ /* mantém os fallbacks */ });
 }
-cfgCarregarServidor();
+// Nada de chamar aqui: a config só vem depois do login, por abrirPainel().
 
 // Anexa um rodapé (se houver) sem deixar espaço sobrando quando estiver vazio.
 function anexarRodape(msg, rodape) {
@@ -12723,9 +12793,9 @@ async function sgVerificar() {
 
 // Badge da secao Grupos sempre em dia: so le o JSON do servidor, a cada 10 min.
 document.addEventListener('DOMContentLoaded', function () {
-  setTimeout(function () { sgCarregar(true); }, 4000);
+  // A primeira leitura sai de abrirPainel(), depois do login.
   setInterval(function () {
-    if (document.body.classList.contains('travado')) return;
+    if (!sessaoAtiva()) return;
     sgCarregar(true);
   }, 10 * 60 * 1000);
 });
@@ -12878,7 +12948,7 @@ async function carregarPulsoLojas() {
 // O badge precisa existir mesmo com a aba fechada: e assim que um alerta
 // critico chama a atencao de quem esta em outra tela.
 setInterval(function () {
-  if (document.body.classList.contains('travado')) return;
+  if (!sessaoAtiva()) return;
   fetch(SERVER + '/alertas?n=1&t=' + Date.now(), { cache: 'no-cache' })
     .then(function (r) { return r.json(); })
     .then(function (d) { if (d && d.ok) { AL_NAO_LIDOS = d.naoLidos; alPintarBadge(d.naoLidos || {}); } })
@@ -12984,6 +13054,7 @@ function iniciarQuando(pid) {
   escolherQuando(pid, QUANDO_ROTULO_BTN[q] ? q : 'janela');
 }
 function carregarJanelaDisparos(pid, forcar) {
+  if (!sessaoAtiva()) return;   // na carga da pagina; abrir a aba (switchTab) busca de novo
   var tp = tipoJanela(pid);
   if (!forcar && _janelaDisp[tp] && Date.now() - (_janelaDispEm[tp] || 0) < 60000) return;
   fetch(SERVER + '/janela-disparos?tipo=' + tp + '&t=' + Date.now(), { cache: 'no-cache' })
@@ -14750,13 +14821,19 @@ function salvarEspacGrupos() {
 }
 
 /* ══════ INIT ══════ */
+// Antes do login so roda /status, publico na versao curta (conectado,
+// disparoDisponivel, sockAtivo). O resto sai de abrirPainel() e dos lacos
+// abaixo, que so chamam o servidor com sessao ativa.
 verificarServidor();
-setInterval(verificarServidor, 5000);
-carregarFilaEnvio();
+setInterval(function(){
+  // Painel aberto sem token = sessao vencida pelas 24h ou encerrada em outra aba.
+  if (painelAberto() && !tokenOperadorTsp()) sessaoExpirou();
+  verificarServidor();
+}, 5000);
 // Os badges precisam estar certos mesmo com as abas fechadas — por isso rodam
 // sempre; o recarregamento completo fica so na aba visivel.
-atualizarBadge();
 setInterval(function(){
+  if (!sessaoAtiva()) return;
   atualizarBadge();
   if (document.getElementById('panel-aprov').classList.contains('active')) carregarAprovacao();
   else if (!document.getElementById('panel-filaenvio').classList.contains('active')) atualizarBadgeFila();
@@ -14764,7 +14841,7 @@ setInterval(function(){
 // Ciclo curto so da Fila: com 90s entre cupons e listas de 20 em 20 min, meio
 // minuto de defasagem ja mostra horario que ficou para tras.
 setInterval(function(){
-  if (document.getElementById('panel-filaenvio').classList.contains('active')) carregarFilaEnvio();
+  if (sessaoAtiva() && document.getElementById('panel-filaenvio').classList.contains('active')) carregarFilaEnvio();
 }, 12000);
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -16396,42 +16473,8 @@ function ltvCoortes(visao) {
 // ── LOGIN (OTP por e-mail via proxy CDV) ─────────────────────────────────────
 const AUTH_PROXY = 'https://cdv-proxy-production.up.railway.app';
 
-/* ── Token do operador (fase 2.5) ──
-   Toda chamada ao baileys-server leva o token da sessão: é ele que diz ao
-   servidor QUAL operador está falando. Sem token (sessão antiga/admin sem
-   segredo configurado) tudo segue como operação padrão — comportamento atual. */
-// Para páginas abertas em ABA PRÓPRIA (QR, tg-auth): header não vai, então o
-// token segue na query — o servidor aceita ?tsp_token= exatamente para isso.
-function urlComToken(url) {
-  var tk = tokenOperadorTsp();
-  if (!tk) return url;
-  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'tsp_token=' + encodeURIComponent(tk);
-}
-function tokenOperadorTsp() {
-  try {
-    var s = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null');
-    return (s && s.token) || null;
-  } catch (e) { return null; }
-}
-(function () {
-  var _fetch = window.fetch;
-  window.fetch = function (url, opts) {
-    try {
-      if (typeof url === 'string' && (url.indexOf(SERVER) === 0 || url.indexOf(DIST_PROXY) === 0)) {
-        var tk = tokenOperadorTsp();
-        if (tk) {
-          opts = opts || {};
-          var h = {}; var ho = opts.headers || {};
-          if (ho.forEach) { ho.forEach(function (v, k) { h[k] = v; }); } else { for (var k in ho) h[k] = ho[k]; }
-          h['X-TSP-Token'] = tk;
-          opts.headers = h;
-        }
-      }
-    } catch (e) {}
-    return _fetch.call(this, url, opts);
-  };
-})();
-const AUTH_KEY   = 'tsp_auth';
+// Token do operador, urlComToken() e o wrapper de fetch ficam no <head>.
+const AUTH_KEY   = 'tsp_auth';   // mesma chave usada no <head>
 const AUTH_TTL   = 24 * 60 * 60 * 1000; // 24h
 let _authEmail = '';
 
@@ -16441,7 +16484,8 @@ function lerSessao(){
   try{
     var s = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null');
     if(!s || !s.ts) return null;
-    if(Date.now() - s.ts > AUTH_TTL){ localStorage.removeItem(AUTH_KEY); return null; }
+    // Sem token o servidor recusa tudo: sessao antiga gravada assim nao vale.
+    if(!s.token || Date.now() - s.ts > AUTH_TTL){ localStorage.removeItem(AUTH_KEY); return null; }
     return s;
   }catch(e){ return null; }
 }
@@ -16485,15 +16529,15 @@ async function validarCodigo(){
       body: JSON.stringify({ email: _authEmail, codigo: codigo, app: 'tsp' })
     });
     var d = await r.json();
-    if(d.ok){
-      localStorage.setItem(AUTH_KEY, JSON.stringify({ email: d.email, token: d.tenantToken || null, ts: Date.now() }));
+    if(d.ok && d.tenantToken){
+      localStorage.setItem(AUTH_KEY, JSON.stringify({ email: d.email, token: d.tenantToken, ts: Date.now() }));
       var elEmail = document.getElementById('cfg-email-logado');
       if (elEmail) elEmail.textContent = d.email || '';
       abrirPainel();
       return;
     }
     var msgs = { expirado:'Código expirado. Solicite outro.', invalido:'Código incorreto.', nao_encontrado:'Solicite um novo código.', nao_autorizado:'E-mail sem autorização de acesso.' };
-    _msg('login-msg2', msgs[d.motivo] || 'Não foi possível validar.', 'err');
+    _msg('login-msg2', d.ok ? 'Login sem permissão de operador. Fale com o administrador.' : (msgs[d.motivo] || 'Não foi possível validar.'), 'err');
   }catch(e){ _msg('login-msg2','Erro de conexão. Tente novamente.','err'); }
   btn.disabled = false; btn.textContent = 'Entrar';
 }
@@ -16528,20 +16572,27 @@ function abrirPainel(){
   var app = document.getElementById('app-content');
   if (app) app.style.display = 'block';
   restaurarAba();
-  // Recarrega a config JA AUTENTICADO: a chamada do boot sai antes do token
-  // existir e o servidor responde como operacao padrao — e daqui que vem a
-  // identidade do operador (abas ocultas, nome, links, rodapes dele).
+  // Primeira carga, ja autenticada (nada chama o servidor antes do login). Da
+  // config vem a identidade do operador (abas ocultas, nome, links, rodapes).
   cfgCarregarServidor();
+  atualizarBadge();
+  // Com a aba Fila restaurada, o switchTab ja carregou.
+  if (!document.getElementById('panel-filaenvio').classList.contains('active')) carregarFilaEnvio();
+  setTimeout(function () { if (sessaoAtiva()) sgCarregar(true); }, 4000);
 }
 
-function sairDaConta(){
+function sairDaConta(aviso){
   try { localStorage.removeItem(AUTH_KEY); localStorage.removeItem('tsp-visao'); } catch(e) {}
   document.documentElement.classList.remove('visao-operador');
   document.body.classList.add('travado');
   document.getElementById('etapa-codigo').style.display = 'none';
   document.getElementById('etapa-email').style.display  = 'block';
   document.getElementById('login-codigo').value = '';
-  _msg('login-msg',''); _msg('login-msg2','');
+  // Depois de um login o botao fica em "Verificando...": sem isto, quem volta
+  // para ca sem recarregar a pagina nao conseguiria entrar.
+  var btn = document.getElementById('login-btn2');
+  btn.disabled = false; btn.textContent = 'Entrar';
+  _msg('login-msg', aviso || '', aviso ? 'err' : ''); _msg('login-msg2','');
 }
 
 // Decide no carregamento: sessao valida entra direto, senao fica no portao.
@@ -17786,7 +17837,7 @@ function avDevolverTico(){
   fetch(SERVER + '/avisos-preco/pedido/' + encodeURIComponent(AV_CONVERSA.id) + '/atendimento/encerrar', { method: 'POST' })
     .then(function(r){ return r.json(); }).then(function(){ AV_CONVERSA.mudou = true; avAtualizarConversa(); });
 }
-function avAtualizarConversa(){ if (AV_CONVERSA) avConversa(AV_CONVERSA.id, true); }
+function avAtualizarConversa(){ if (AV_CONVERSA && sessaoAtiva()) avConversa(AV_CONVERSA.id, true); }
 function avConversa(id, soAtualizar){
   if (soAtualizar && document.getElementById('av-modal')) { avDesenharConversa(id); return; }
   avFecharConversa();
@@ -18659,6 +18710,7 @@ function ns2Emitir(m, qtd, chave) {
 var NS2_TIMER = null;
 function ns2Acompanhar() {
   clearTimeout(NS2_TIMER);
+  if (!sessaoAtiva()) return;
   ns2Carregar().then(function () { if (NS2 && NS2.emitindo) NS2_TIMER = setTimeout(ns2Acompanhar, 5000); });
 }
 function ns2Nota(m, chave, acao) {
